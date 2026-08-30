@@ -27,10 +27,26 @@ interface Ranked {
   rank: number;
 }
 
-/** Exact prefix matches rank first, then word-start, then anywhere (§7). */
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Exact prefix matches rank first, then word-start, then anywhere (§7).
+ *
+ * The scan is deliberately exhaustive. It used to stop after 65 candidates,
+ * which broke the ranking: candidates accumulate in POOL order but are sorted
+ * afterwards, so a title-prefix match further down the pool was never seen and
+ * the sort had nothing to promote — a song that is in the pool could be
+ * unreachable from the guess box. Scanning all 500 entries is a few string
+ * comparisons behind a 120ms debounce, i.e. sub-millisecond; the early exit
+ * bought nothing and cost correctness.
+ */
 function rankTracks(tracks: ClientTrack[], query: string): ClientTrack[] {
   const q = fold(query.trim());
   if (!q) return [];
+
+  // Compiled once per query, not once per track. `\b` never matches a query
+  // starting with punctuation, so that branch degrades to the `includes` case.
+  const wordStart = new RegExp(`\\b${escapeRe(q)}`);
 
   const out: Ranked[] = [];
   for (const track of tracks) {
@@ -41,14 +57,11 @@ function rankTracks(tracks: ClientTrack[], query: string): ClientTrack[] {
     let rank: number;
     if (title.startsWith(q)) rank = 0;
     else if (artist.startsWith(q)) rank = 1;
-    else if (new RegExp(`\\b${escapeRe(q)}`).test(combined)) rank = 2;
+    else if (wordStart.test(combined)) rank = 2;
     else if (combined.includes(q)) rank = 3;
     else continue;
 
     out.push({ track, rank });
-    // Cheap early exit: a long pool with a short query would otherwise scan all
-    // 500 entries on every keystroke.
-    if (out.length > MAX_SUGGESTIONS * 8) break;
   }
 
   return out
@@ -57,16 +70,12 @@ function rankTracks(tracks: ClientTrack[], query: string): ClientTrack[] {
     .map((r) => r.track);
 }
 
-const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
 export function GuessRow({
   tracks,
-  disabled,
   onGuess,
   onSkip,
 }: {
   tracks: ClientTrack[];
-  disabled?: boolean;
   onGuess: (track: ClientTrack) => void;
   onSkip: () => void;
 }) {
@@ -131,7 +140,6 @@ export function GuessRow({
         <input
           type="text"
           value={query}
-          disabled={disabled}
           onChange={(e) => {
             setQuery(e.target.value);
             setOpen(true);
@@ -146,8 +154,7 @@ export function GuessRow({
           aria-autocomplete="list"
           aria-activedescendant={open && suggestions.length ? `sug-${active}` : undefined}
           className="h-11 w-full bg-bezel bevel-inset px-3 text-sm text-phosphor
-                     placeholder:text-phosphor-dim placeholder:text-xs
-                     disabled:opacity-50"
+                     placeholder:text-phosphor-dim placeholder:text-xs"
         />
 
         {open && suggestions.length > 0 && (
@@ -187,9 +194,8 @@ export function GuessRow({
       <button
         type="button"
         onClick={onSkip}
-        disabled={disabled}
         className="hud h-11 shrink-0 bg-bezel bevel px-4 text-xs text-phosphor-dim
-                   hover:text-phosphor disabled:opacity-50"
+                   hover:text-phosphor"
       >
         SKIP
       </button>

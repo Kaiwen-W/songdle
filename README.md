@@ -17,7 +17,7 @@ Nothing needs to be configured to play. Deezer's public API requires no credenti
 | --- | --- |
 | `npm run dev` | Dev server |
 | `npm run smoke` | Verifies every third-party API assumption and prints a pass/fail table |
-| `npm test` | Unit tests for the fuzzy matcher and pool shaping |
+| `npm test` | Unit tests: matcher, pool shaping, seeding, the round projection, stats, and input validation |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run lint` | ESLint |
 
@@ -106,9 +106,11 @@ confusing redirect-URI-mismatch error rather than a clear one.
 **Browse to `http://127.0.0.1:3000`, not `http://localhost:3000`.** They are the same
 machine but different hostnames. Starting an auth flow from `localhost` lands the
 callback on a different host than the registered URI, and the token exchange fails in
-a way that looks like broken credentials. `npm run dev` binds `127.0.0.1` for this
-reason. `SPOTIFY_REDIRECT_URI` is read from a fixed config constant
-(`src/lib/config.ts`), never derived from the incoming request URL.
+a way that looks like broken credentials. `npm run dev` passes `-H 127.0.0.1` for this
+reason — without it Next binds `0.0.0.0`, which both exposes the dev server on the
+local network and lets you browse to the wrong hostname. `SPOTIFY_REDIRECT_URI` is read
+from a fixed config constant (`src/lib/config.server.ts`), never derived from the
+incoming request URL.
 
 ### Spotify-owned playlists and the Web API
 
@@ -149,20 +151,25 @@ MP3.
 
 | Tier | Source | Guard |
 | --- | --- | --- |
-| 0 | The pool carried its own audio — Spotify embed `p.scdn.co`, or a Deezer-native `preview` | None needed: it *is* the listed track |
-| 1 | Deezer by ISRC — `GET /track/isrc:{isrc}` | None needed: identity resolution, not search |
+| 0 | The pool carried its own audio — a Spotify embed `p.scdn.co` preview | None needed: it *is* the listed track |
+| 1 | A Deezer-native pool track (its `deezerId` is already known), or Deezer by ISRC — `GET /track/isrc:{isrc}` | None needed: identity resolution, not search |
 | 2 | Deezer keyword search | Fuzzy matcher |
 | 3 | iTunes Search API | Fuzzy matcher |
 | 4 | Unplayable, cached as such | — |
 
 Tiers 0 and 1 are identity, not search. Tier 0 is the preview attached to the very
-track the playlist listed, and tier 1 resolves by ISRC — karaoke versions, tribute
-recordings, and "originally performed by" covers all carry *different* ISRCs, so they
-cannot come back.
+track the playlist listed; tier 1 is either a Deezer track id the pool already knew
+or a lookup by ISRC — and karaoke versions, tribute recordings, and "originally
+performed by" covers all carry *different* ISRCs, so they cannot come back.
 
 Tier 0 is what makes Spotify pools work at all: the embed carries no ISRC, so without
-it every Spotify track would fall through to the fuzzy tiers. It is also why both
-Spotify and Deezer pools start rounds in ~10ms — no resolution happens.
+it every Spotify track would fall through to the fuzzy tiers. Together with the
+Deezer-native half of tier 1, it is why both Spotify and Deezer pools start rounds in
+~10ms — no resolution happens.
+
+A tier-4 verdict is cached for 30 days, but only when it reflects the catalogue rather
+than the weather: a transient network, quota, or iTunes failure leaves the verdict
+uncached, because marking a playable track dead would desync daily mode.
 
 Tiers 2 and 3 return search results, so they are guarded by `src/lib/match.ts` —
 independent title and artist thresholds, a karaoke/tribute blocklist run against the

@@ -24,14 +24,41 @@ const plexMono = IBM_Plex_Mono({
   display: 'swap',
 });
 
+const TITLE = 'SONGDLE';
+const DESCRIPTION = 'Name the song from a tenth of a second.';
+
 export const metadata: Metadata = {
-  title: 'SONGDLE',
-  description: 'Name the song from a tenth of a second.',
+  title: TITLE,
+  description: DESCRIPTION,
+  // The game's end state is a COPY SCORE button, so shared links are a core
+  // path rather than an afterthought — without these they render bare.
+  openGraph: { title: TITLE, description: DESCRIPTION, type: 'website', siteName: TITLE },
+  twitter: { card: 'summary', title: TITLE, description: DESCRIPTION },
 };
+
+/**
+ * Applies the "reduce effects" preference before first paint.
+ *
+ * The toggle's own `useEffect` runs after hydration, so a player who turned
+ * effects off still got a frame of scanlines, vignette, drift, and chromatic
+ * fringing before they were removed — exactly the flicker the toggle exists to
+ * prevent. This has to be blocking and inline to beat the first paint. Keep the
+ * key in sync with `lib/prefs.ts`.
+ */
+const APPLY_PREFS = `try{if(localStorage.getItem('songdle:reduce-effects')==='1')document.documentElement.classList.add('reduce-effects')}catch(e){}`;
 
 export default function RootLayout({ children }: LayoutProps<'/'>) {
   return (
-    <html lang="en" className={`${silkscreen.variable} ${plexMono.variable} h-full`}>
+    // suppressHydrationWarning: the script above stamps a class onto <html>
+    // that the server render cannot know about.
+    <html
+      lang="en"
+      suppressHydrationWarning
+      className={`${silkscreen.variable} ${plexMono.variable} h-full`}
+    >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: APPLY_PREFS }} />
+      </head>
       <body className="scanlines min-h-full">{children}</body>
     </html>
   );

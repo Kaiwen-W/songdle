@@ -1,5 +1,6 @@
 import 'server-only';
 import { deezerLimiter } from './limiter';
+import { UPSTREAM_TIMEOUT_MS } from './config';
 import type { PoolTrack } from './types';
 
 /**
@@ -22,9 +23,6 @@ export interface DeezerError {
 
 export type DeezerResult<T> = { ok: true; data: T } | { ok: false; error: DeezerError };
 
-/** Quota exhaustion arrives as an ordinary envelope with code 4. */
-export const isQuotaError = (e: DeezerError) => e.code === 4;
-
 export async function deezerGet<T>(path: string): Promise<DeezerResult<T>> {
   return deezerLimiter.run(async () => {
     let res: Response;
@@ -32,6 +30,9 @@ export async function deezerGet<T>(path: string): Promise<DeezerResult<T>> {
       res = await fetch(`https://api.deezer.com${path}`, {
         headers: { accept: 'application/json' },
         cache: 'no-store',
+        // A timeout surfaces as a NetworkError below, which `isTransient`
+        // already treats as weather rather than a catalogue fact.
+        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
       });
     } catch (e) {
       return { ok: false, error: { type: 'NetworkError', message: String(e), code: -1 } };

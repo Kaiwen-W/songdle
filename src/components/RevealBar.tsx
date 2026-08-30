@@ -32,6 +32,8 @@ const TOTAL = SEGMENT_SHARE.reduce((a, b) => a + b, 0);
  * ladder rather than six boxes.
  */
 const MIN_SHARE = 0.05;
+/** Must match the `gap-0.5` on the segment row below. */
+const GAP_PX = 2;
 const SEGMENT_WIDTHS = (() => {
   const floored = SEGMENT_SHARE.map((s) => Math.max(s / TOTAL, MIN_SHARE));
   const sum = floored.reduce((a, b) => a + b, 0);
@@ -60,7 +62,13 @@ export function RevealBar({ stage }: { stage: number }) {
 
   return (
     <div className="w-full">
-      {/* Segments wrap to two rows on narrow screens (§9). */}
+      {/*
+        Single row, never wrapping — the proportional widths are the point, and
+        wrapping would break the reading of the bar as a picture of the ladder.
+        The widths are renormalised to exactly 100%, so the inter-segment gaps
+        have to be subtracted from each segment rather than added to the row;
+        otherwise the six of them plus five 2px gaps overflow the container.
+      */}
       <div className="flex w-full gap-0.5">
         {SEGMENT_WIDTHS.map((width, i) => {
           const lit = i <= stage;
@@ -68,7 +76,7 @@ export function RevealBar({ stage }: { stage: number }) {
           return (
             <div
               key={i}
-              style={{ width: `${width}%` }}
+              style={{ width: `calc(${width}% - ${(GAP_PX * (SEGMENT_WIDTHS.length - 1)) / SEGMENT_WIDTHS.length}px)` }}
               className={[
                 'h-3 shrink-0 transition-colors duration-300',
                 lit ? 'bg-phosphor' : 'bg-phosphor-ghost/25',

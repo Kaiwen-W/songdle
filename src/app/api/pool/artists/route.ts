@@ -1,13 +1,12 @@
 import { NextRequest } from 'next/server';
 import { kv } from '@/lib/kv';
-import { TTL, SMALL_POOL_WARNING } from '@/lib/config';
+import { TTL } from '@/lib/config';
 import { fetchArtistTracks } from '@/lib/artists';
-import { combineArtistTracks } from '@/lib/pool';
+import { combineArtistTracks, toClientPool } from '@/lib/pool';
 import { poolIdFor } from '@/lib/seed';
-import { toErrorResponse } from '@/lib/errors';
-import { trackKey } from '@/lib/types';
-import type { ArtistDepth, Pool, PoolDescriptor, PoolTrack, Source } from '@/lib/types';
-import type { ClientPool } from '@/lib/client-types';
+import { AppError, toErrorResponse } from '@/lib/errors';
+import { parseArtistList, parseDepth, parseIndex, parseSource } from '@/lib/validate';
+import type { Pool, PoolDescriptor, PoolTrack } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,22 +28,14 @@ interface BuildState {
 
 export async function POST(req: NextRequest) {
   try {
-    const body = (await req.json()) as {
-      artists?: { id: string; name: string }[];
-      depth?: ArtistDepth;
-      source?: Source;
-      /** Which artist to fetch on this call. */
-      index?: number;
-    };
+    const body = (await req.json()) as Record<string, unknown>;
 
-    const artists = body.artists ?? [];
-    const depth = body.depth ?? 'hits';
-    const source = body.source ?? 'dz';
-    const index = body.index ?? 0;
-
-    if (!artists.length) {
-      return Response.json({ error: 'bad-input', title: 'NO ARTISTS', detail: 'Pick at least one artist.' }, { status: 400 });
-    }
+    const artists = parseArtistList(body.artists);
+    const depth = parseDepth(body.depth);
+    const source = parseSource(body.source);
+    // Range-checked, not defaulted: an index past the end writes a hole into
+    // `byArtist`, and holes survive `map(l => l ?? [])` to crash the combine.
+    const index = parseIndex(body.index, artists.length);
 
     const descriptor: Extract<PoolDescriptor, { kind: 'artists' }> = {
       kind: 'artists',
@@ -59,15 +50,27 @@ export async function POST(req: NextRequest) {
       (index > 0 ? await kv().get<BuildState>(buildKey) : null) ??
       ({ descriptor, names: [], byArtist: [] } satisfies BuildState);
 
+    // Steps must be sequenced, not merely in range. Accepting step N without
+    // 0..N-1 present does not crash any more, but it silently publishes a pool
+    // built from a subset of the artists while still naming all of them — a
+    // wrong answer is worse than the 502 this used to produce. A genuine retry
+    // of a step whose predecessors are stored still passes.
+    const missing = Array.from({ length: index }, (_, i) => i).filter((i) => !state.byArtist[i]);
+    if (missing.length) {
+      throw new AppError(
+        'build-out-of-sequence',
+        `step ${index} requested but steps ${missing.join(',')} are missing; restart the build at index 0`,
+      );
+    }
+
     // Fetch exactly one artist per request.
     const artist = artists[index];
-    const tracks = await fetchArtistTracks(artist.id, depth, source);
-    state.byArtist[index] = tracks;
+    state.byArtist[index] = await fetchArtistTracks(artist.id, depth, source);
     state.names[index] = artist.name;
 
     const done = index + 1 >= artists.length;
     if (!done) {
-      await kv().set(buildKey, state, TTL.pool);
+      await kv().set(buildKey, state, TTL.build);
       return Response.json({
         done: false,
         index,
@@ -79,31 +82,25 @@ export async function POST(req: NextRequest) {
 
     // Final step: cap round-robin across artists so a prolific one can't crowd
     // the others out, then publish the pool under its stable id.
+    //
+    // Both arrays are materialised densely by index. A retried or out-of-order
+    // step leaves the stored arrays sparse, and `Array.prototype.map` preserves
+    // holes — so `map(l => l ?? [])` did not fill them, and `names.filter(Boolean)`
+    // compacted them, sliding every name onto the wrong artist.
     const combined = combineArtistTracks(
-      state.byArtist.map((l) => l ?? []),
-      state.names.filter(Boolean),
+      Array.from({ length: artists.length }, (_, i) => state.byArtist[i] ?? []),
+      Array.from({ length: artists.length }, (_, i) => state.names[i] ?? artists[i].name),
     );
     const pool: Pool = { id: poolId, descriptor, ...combined };
     await kv().set(`pool:${poolId}`, pool, TTL.pool);
     await kv().del(buildKey);
 
-    const payload: ClientPool = {
-      poolId,
-      descriptor,
-      name: pool.name,
-      art: pool.art,
-      tracks: pool.tracks.map((t) => ({ key: trackKey(t), title: t.title, artist: t.artist })),
-      trimmed: pool.trimmed,
-      sourceTotal: pool.sourceTotal,
-      warning:
-        pool.tracks.length < SMALL_POOL_WARNING
-          ? `Only ${pool.tracks.length} tracks — songs will repeat quickly.`
-          : pool.trimmed
-            ? `Trimmed to ${pool.tracks.length} of ${pool.sourceTotal} tracks, spread evenly across artists.`
-            : undefined,
-    };
-
-    return Response.json({ done: true, index, total: artists.length, pool: payload });
+    return Response.json({
+      done: true,
+      index,
+      total: artists.length,
+      pool: toClientPool(pool),
+    });
   } catch (e) {
     return toErrorResponse(e);
   }

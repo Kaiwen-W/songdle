@@ -114,6 +114,3 @@ export function kv(): Kv {
   }
   return instance;
 }
-
-/** True when running without Redis, so the UI/README can say so honestly. */
-export const usingMemoryKv = () => !process.env.UPSTASH_REDIS_REST_URL;

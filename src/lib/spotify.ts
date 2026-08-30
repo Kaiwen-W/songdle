@@ -1,6 +1,7 @@
 import 'server-only';
 import { spotifyLimiter } from './limiter';
-import { POOL_CAP, SPOTIFY_MARKET, TTL } from './config';
+import { POOL_CAP, TTL, UPSTREAM_TIMEOUT_MS } from './config';
+import { SPOTIFY_MARKET } from './config.server';
 import { AppError } from './errors';
 import type { PoolTrack } from './types';
 
@@ -15,13 +16,17 @@ import type { PoolTrack } from './types';
 // --------------------------------------------------------------------- tokens
 
 let tokenCache: { value: string; expiresAt: number } | null = null;
+/**
+ * The in-flight token request, so N concurrent cold callers make one POST
+ * rather than N. Caching the value alone leaves a window where every caller
+ * sees an empty cache at once.
+ */
+let tokenInFlight: Promise<string> | null = null;
 
 export const spotifyConfigured = () =>
   Boolean(process.env.SPOTIFY_CLIENT_ID && process.env.SPOTIFY_CLIENT_SECRET);
 
-async function getToken(): Promise<string> {
-  if (tokenCache && Date.now() < tokenCache.expiresAt) return tokenCache.value;
-
+async function fetchToken(): Promise<string> {
   const id = process.env.SPOTIFY_CLIENT_ID;
   const secret = process.env.SPOTIFY_CLIENT_SECRET;
   if (!id || !secret) throw new AppError('not-configured', 'missing Spotify credentials', 500);
@@ -34,6 +39,7 @@ async function getToken(): Promise<string> {
     },
     body: 'grant_type=client_credentials',
     cache: 'no-store',
+    signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new AppError('upstream', `token ${res.status}: ${JSON.stringify(body)}`, 502);
@@ -43,13 +49,25 @@ async function getToken(): Promise<string> {
   return tokenCache.value;
 }
 
+async function getToken(): Promise<string> {
+  if (tokenCache && Date.now() < tokenCache.expiresAt) return tokenCache.value;
+  // A failed request must not poison the slot for every later caller.
+  tokenInFlight ??= fetchToken().finally(() => {
+    tokenInFlight = null;
+  });
+  return tokenInFlight;
+}
+
 async function api<T>(path: string): Promise<T> {
-  const token = await getToken();
   return spotifyLimiter.run(async () => {
     for (let attempt = 0; attempt < 3; attempt++) {
+      // Re-read the token each attempt: a 429 backoff can sleep up to 30s per
+      // attempt, which is long enough for a cached token to expire mid-loop.
+      const token = await getToken();
       const res = await fetch(`https://api.spotify.com${path}`, {
         headers: { authorization: `Bearer ${token}` },
         cache: 'no-store',
+        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
       });
 
       if (res.status === 429) {
@@ -63,7 +81,7 @@ async function api<T>(path: string): Promise<T> {
 
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new AppError('upstream', `spotify ${res.status} ${path}: ${JSON.stringify(body).slice(0, 300)}`, 502, );
+        throw new AppError('upstream', `spotify ${res.status} ${path}: ${JSON.stringify(body).slice(0, 300)}`, 502);
       }
       return body as T;
     }
@@ -78,6 +96,7 @@ async function apiRaw<T>(path: string): Promise<{ status: number; body: T }> {
     const res = await fetch(`https://api.spotify.com${path}`, {
       headers: { authorization: `Bearer ${token}` },
       cache: 'no-store',
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     });
     const body = await res.json().catch(() => ({}));
     return { status: res.status, body: body as T };
@@ -151,6 +170,44 @@ function isUsable(t: SpotifyTrack | null): t is SpotifyTrack {
 }
 
 // ------------------------------------------------------------ playlist ingest
+//
+// STILL UNREACHABLE — but for a different reason than it used to be. Read this
+// before "restoring" the Web API playlist path; the premium gate is gone and it
+// is tempting to assume that changed something here. It did not.
+//
+// The gate ("403 Active premium subscription required for the owner of the app")
+// that once closed EVERY endpoint HAS LIFTED. Measured 2026-08-30, client
+// credentials, Premium active on the app owner:
+//
+//   /v1/search (incl. type=track)     200
+//   /v1/artists/{id} · /albums        200
+//   /v1/albums/{id} · /{id}/tracks    200
+//   /v1/tracks/{id}   (single)        200
+//   /v1/playlists/{id}                200  <- but see below
+//   /v1/playlists/{id}/tracks         403
+//   /v1/artists/{id}/top-tracks       403
+//   /v1/{tracks,albums,artists}?ids=  403  (EVERY batch endpoint)
+//   preview_url on a 200 track        null
+//
+// The blocked ones return a bare {"status":403,"message":"Forbidden"}, not the
+// premium message — a second gate (development-mode restrictions) that Premium
+// does not lift. Extended quota mode would.
+//
+// `fetchPlaylistMeta` returns 200 and is still USELESS for the one thing worth
+// having: dev mode strips the `tracks` object out of the playlist object
+// entirely — absent even with no `fields` mask — so it cannot report a
+// playlist's length. `?fields=tracks(total)` comes back as `{}`. The embed blob
+// carries no count either. A Spotify playlist's true length is therefore
+// unknowable; pool.ts documents what that costs. Do not re-derive this.
+//
+// `fetchPlaylistTracks` would 403 if called. Tracks come from
+// `spotify-embed.ts`, which is now the permanent source, not a stopgap.
+//
+// Nothing calls either function, so neither `tsc` nor ESLint will tell you if
+// they rot against an API change, and `npm run smoke` assertions 2/5/6 cannot
+// clear while the dev-mode gate is up. Re-verify before trusting this code. In
+// particular `ISRC_COVERAGE_FLOOR`'s fallback has never executed against real
+// data.
 
 /**
  * The §0.2 fields mask. The nested `external_ids(isrc)` syntax is the single

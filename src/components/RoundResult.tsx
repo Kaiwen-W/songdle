@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { fragmentPlayer } from '@/lib/audio';
 import { buildShareText, copyToClipboard } from '@/lib/share';
+import { FULL_PREVIEW_MS } from '@/lib/config';
 import type { ClientRound } from '@/lib/client-types';
 import type { GameMode } from '@/lib/types';
 
@@ -39,21 +40,25 @@ export function RoundResult({
     won,
   });
 
+  // No readiness branch: if the buffer was never decoded, play() rejects and
+  // the `finally` clears the flag. Keeping it in the promise chain avoids a
+  // synchronous setState in the effect body.
+  const playFull = useCallback(() => {
+    setPlayingFull(true);
+    return fragmentPlayer()
+      .play(0, round.fullMs ?? FULL_PREVIEW_MS)
+      .catch(() => undefined)
+      .finally(() => setPlayingFull(false));
+  }, [round.fullMs]);
+
   // Play the full preview once on reveal. The AudioContext is already unlocked
   // by this point — the player pressed play to hear the fragment.
   useEffect(() => {
     if (autoPlayed.current) return;
     autoPlayed.current = true;
-    const player = fragmentPlayer();
-    // No readiness branch here: if the buffer was never decoded, play() rejects
-    // and the `finally` clears the flag. Keeping it in the promise chain avoids
-    // a synchronous setState in the effect body.
-    player
-      .play(0, round.fullMs ?? 30_000)
-      .catch(() => undefined)
-      .finally(() => setPlayingFull(false));
-    return () => player.stop();
-  }, [round.fullMs]);
+    playFull();
+    return () => fragmentPlayer().stop();
+  }, [playFull]);
 
   async function share() {
     setCopied(await copyToClipboard(shareText));
@@ -91,17 +96,12 @@ export function RoundResult({
       <button
         type="button"
         onClick={() => {
-          const player = fragmentPlayer();
           if (playingFull) {
-            player.stop();
+            fragmentPlayer().stop();
             setPlayingFull(false);
             return;
           }
-          setPlayingFull(true);
-          player
-            .play(0, round.fullMs ?? 30_000)
-            .catch(() => undefined)
-            .finally(() => setPlayingFull(false));
+          playFull();
         }}
         className="hud w-full bg-bezel bevel px-4 py-2 text-xs text-phosphor-dim hover:text-phosphor"
       >

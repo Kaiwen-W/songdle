@@ -16,6 +16,10 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { deezerLimiter, itunesLimiter, spotifyLimiter } from '../src/lib/limiter';
 import { matches } from '../src/lib/match';
+// The real normaliser, not a copy. `isrc.ts` is kept free of `server-only`
+// precisely so scripts can import it — a local reimplementation would let
+// assertion 6 pass against a normaliser the app does not actually use.
+import { normalizeIsrc } from '../src/lib/isrc';
 
 // ---------------------------------------------------------------- env loading
 
@@ -323,10 +327,6 @@ async function assertion5(albumId: string) {
 }
 
 // ------------------------------------------------- assertion 6: tier breakdown
-
-export function normalizeIsrc(raw: string): string {
-  return raw.toUpperCase().replace(/[\s-]/g, '');
-}
 
 type Tier = 1 | 2 | 3 | 4;
 

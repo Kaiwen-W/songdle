@@ -1,6 +1,7 @@
 import { loadRound } from '@/lib/round';
 import { mintPreviewUrl } from '@/lib/resolve';
 import { toErrorResponse } from '@/lib/errors';
+import { AUDIO_TIMEOUT_MS } from '@/lib/config';
 
 export const dynamic = 'force-dynamic';
 
@@ -39,6 +40,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ roundId: string
     const upstream = await fetch(url, {
       headers: range ? { range } : undefined,
       cache: 'no-store',
+      // Longer than the metadata budget: this is a streaming read of ~480KB.
+      signal: AbortSignal.timeout(AUDIO_TIMEOUT_MS),
     });
 
     if (!upstream.ok || !upstream.body) {

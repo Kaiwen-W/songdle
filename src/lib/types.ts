@@ -76,8 +76,14 @@ export interface Pool {
   name: string;
   art?: string;
   tracks: PoolTrack[];
-  /** True when ingestion hit the 500-track cap (§3a.5). */
+  /**
+   * True when the CAP cut the list short (§3a.5) — not when tracks were dropped
+   * for having no preview. Those two produce different explanations to the
+   * player, so they are counted separately; see {@link Pool.unplayable}.
+   */
   trimmed: boolean;
+  /** Tracks the source listed but which carry no preview, so cannot be played. */
+  unplayable?: number;
   /** Total tracks the source actually contains, before the cap. */
   sourceTotal: number;
 }
@@ -110,11 +116,6 @@ export interface RoundState {
   answerKey: string;
   answer: PoolTrack;
   audio: AudioIdentity;
-  /**
-   * Where in the preview the fragment starts, ms. Always 0 in preview mode;
-   * fixed for the round's lifetime either way, so stages nest (§7).
-   */
-  offsetMs: number;
   /** Index into the reveal ladder; equals the number of consumed slots. */
   stage: number;
   guesses: RoundGuess[];

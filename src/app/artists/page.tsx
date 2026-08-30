@@ -89,6 +89,13 @@ export default function ArtistsPage() {
           return;
         }
       }
+      // Falling out of the loop means the last step did not report `done`.
+      // Without this the button would simply appear to do nothing.
+      throw {
+        error: 'upstream',
+        title: 'BUILD DID NOT FINISH',
+        detail: 'The pool never completed. Try again.',
+      } satisfies ApiError;
     } catch (e) {
       setError(e as ApiError);
     } finally {

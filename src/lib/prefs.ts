@@ -23,9 +23,28 @@ function read(): boolean {
   }
 }
 
+/**
+ * Another tab changing the preference fires `storage` here. Without adopting it
+ * the two tabs disagree until one is reloaded — and the whole point of this
+ * setting is that a player who wants the effects gone gets them gone.
+ */
+function onStorage(e: StorageEvent) {
+  if (e.key !== null && e.key !== KEY) return;
+  cached = null;
+  listeners.forEach((l) => l());
+}
+
 export function subscribeReduceEffects(cb: () => void): () => void {
+  if (!listeners.size && typeof window !== 'undefined') {
+    window.addEventListener('storage', onStorage);
+  }
   listeners.add(cb);
-  return () => listeners.delete(cb);
+  return () => {
+    listeners.delete(cb);
+    if (!listeners.size && typeof window !== 'undefined') {
+      window.removeEventListener('storage', onStorage);
+    }
+  };
 }
 
 export function getReduceEffects(): boolean {

@@ -3,6 +3,7 @@
 import { create } from 'zustand';
 import { fragmentPlayer } from '@/lib/audio';
 import { recordResult } from '@/lib/stats';
+import { trackKey } from '@/lib/types';
 import type { ClientPool, ClientRound, ApiError } from '@/lib/client-types';
 import type { GameMode } from '@/lib/types';
 
@@ -33,9 +34,6 @@ interface GameState {
   mode: GameMode;
   phase: Phase;
   error: ApiError | null;
-  /** True while the preview is being fetched and decoded. */
-  audioLoading: boolean;
-  audioError: string | null;
   /** Cumulative score for set-of-5. */
   setIndex: number;
   setScores: number[];
@@ -48,6 +46,8 @@ interface GameState {
   startRound: (mode?: GameMode) => Promise<void>;
   /** Returns true if an in-progress round was adopted. */
   resumeRound: (expected?: { mode?: GameMode; poolId?: string }) => Promise<boolean>;
+  /** Shared implementation behind {@link GameState.guess} and {@link GameState.skip}. */
+  move: (path: 'guess' | 'skip', body?: unknown) => Promise<void>;
   guess: (trackKey: string, label: string) => Promise<void>;
   skip: () => Promise<void>;
   clearError: () => void;
@@ -71,8 +71,6 @@ export const useGame = create<GameState>((set, get) => ({
   mode: 'endless',
   phase: 'idle',
   error: null,
-  audioLoading: false,
-  audioError: null,
   setIndex: 0,
   setScores: [],
   recentKeys: [],
@@ -119,7 +117,7 @@ export const useGame = create<GameState>((set, get) => ({
     if (!pool) return;
     const nextMode = mode ?? get().mode;
 
-    set({ phase: 'loading', error: null, round: null, audioError: null });
+    set({ phase: 'loading', error: null, round: null });
     fragmentPlayer().reset();
 
     try {
@@ -177,11 +175,15 @@ export const useGame = create<GameState>((set, get) => ({
     }
   },
 
-  async guess(trackKey, label) {
+  /**
+   * Both moves are the same round-advancing request; only the path and body
+   * differ. The server decides correctness either way (§6).
+   */
+  async move(path, body) {
     const { round } = get();
     if (!round || round.status !== 'in-progress') return;
     try {
-      const next = await post<ClientRound>(`/api/round/${round.roundId}/guess`, { trackKey, label });
+      const next = await post<ClientRound>(`/api/round/${round.roundId}/${path}`, body);
       set({ round: next });
       finishIfOver(next, set, get);
     } catch (e) {
@@ -189,16 +191,12 @@ export const useGame = create<GameState>((set, get) => ({
     }
   },
 
-  async skip() {
-    const { round } = get();
-    if (!round || round.status !== 'in-progress') return;
-    try {
-      const next = await post<ClientRound>(`/api/round/${round.roundId}/skip`);
-      set({ round: next });
-      finishIfOver(next, set, get);
-    } catch (e) {
-      set({ error: e as ApiError });
-    }
+  guess(key, label) {
+    return get().move('guess', { trackKey: key, label });
+  },
+
+  skip() {
+    return get().move('skip');
   },
 
   reset() {
@@ -223,7 +221,9 @@ function finishIfOver(
   const patch: Partial<GameState> = {};
 
   if (round.track) {
-    const key = `${round.track.source}:${round.track.id}`;
+    // trackKey(), not a hand-rolled template — the namespacing rule has one
+    // definition, and recentKeys silently stops excluding anything if it drifts.
+    const key = trackKey(round.track);
     patch.recentKeys = [key, ...state.recentKeys.filter((k) => k !== key)].slice(0, RECENT_LIMIT);
   }
 

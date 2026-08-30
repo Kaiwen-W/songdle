@@ -13,12 +13,10 @@ import { fragmentPlayer } from '@/lib/audio';
 export function PlayButton({
   roundId,
   unlockedMs,
-  offsetMs = 0,
   onError,
 }: {
   roundId: string;
   unlockedMs: number;
-  offsetMs?: number;
   onError?: (message: string) => void;
 }) {
   const [state, setState] = useState<'idle' | 'loading' | 'playing'>('idle');
@@ -38,10 +36,12 @@ export function PlayButton({
     const player = fragmentPlayer();
 
     try {
-      if (!player.ready) {
-        setState('loading');
-        await player.load(roundId);
-      }
+      // Always load: `load()` no-ops when this round is already decoded, and
+      // keying the call on "any buffer exists" was the weaker check — it says
+      // nothing about WHICH round the buffer belongs to, so it depended on
+      // startRound having reset the singleton. This asks the right question.
+      if (!player.hasRound(roundId)) setState('loading');
+      await player.load(roundId);
 
       setState('playing');
       const startedAt = performance.now();
@@ -52,7 +52,10 @@ export function PlayButton({
       };
       raf.current = requestAnimationFrame(tick);
 
-      await player.play(offsetMs, unlockedMs);
+      // Preview mode always starts at the top of the clip. Note the clip itself
+      // often begins partway into the song (§4) — this is the start of the
+      // fragment, not of the song.
+      await player.play(0, unlockedMs);
     } catch (e) {
       onError?.(e instanceof Error ? e.message : 'audio failed');
     } finally {

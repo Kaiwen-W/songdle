@@ -26,10 +26,10 @@ import { SMALL_POOL_WARNING } from '@/lib/config';
  * these are safe to ship as examples.
  */
 const EXAMPLES = [
-  { url: 'https://open.spotify.com/playlist/37i9dQZF1DX4UtSsGT1Sbe', label: 'All Out 80s', count: 100 },
-  { url: 'https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M', label: 'Today’s Top Hits', count: 50 },
-  { url: 'https://www.deezer.com/playlist/1306931615', label: 'Rock Essentials', count: 100 },
-  { url: 'https://www.deezer.com/playlist/8716319082', label: 'Indie Rock Essentials', count: 50 },
+  { url: 'https://open.spotify.com/playlist/37i9dQZF1DX4UtSsGT1Sbe', label: 'All Out 80s', source: 'SPOTIFY' },
+  { url: 'https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M', label: 'Today’s Top Hits', source: 'SPOTIFY' },
+  { url: 'https://www.deezer.com/playlist/1306931615', label: 'Rock Essentials', source: 'DEEZER' },
+  { url: 'https://www.deezer.com/playlist/8716319082', label: 'Indie Rock Essentials', source: 'DEEZER' },
 ];
 
 export default function Landing() {
@@ -89,7 +89,11 @@ export default function Landing() {
                              text-left text-sm text-phosphor-dim hover:text-phosphor disabled:opacity-50"
                 >
                   <span>{ex.label}</span>
-                  <span className="hud text-[10px]">{ex.count} TRACKS</span>
+                  {/* The service, not a track count — counts drift as the
+                      playlists are edited and there is no way to keep a
+                      hard-coded number honest. The real count shows on the
+                      pool screen a moment later. */}
+                  <span className="hud text-[10px]">{ex.source}</span>
                 </button>
               ))}
             </div>

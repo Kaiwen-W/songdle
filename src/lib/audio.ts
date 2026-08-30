@@ -34,8 +34,15 @@ export class FragmentPlayer {
     return this.ctx;
   }
 
-  get ready() {
-    return this.buffer !== null;
+  /**
+   * Whether the decoded buffer belongs to this specific round.
+   *
+   * Deliberately not a bare `ready` flag: "some buffer is loaded" says nothing
+   * about which song it is, so callers gating on it were relying on an external
+   * `reset()` to stay correct.
+   */
+  hasRound(roundId: string) {
+    return this.loadedRoundId === roundId && this.buffer !== null;
   }
 
   /** Full decoded length in ms, for the reveal screen's progress sweep. */

@@ -16,8 +16,6 @@ import { trackKey } from './types';
  * the app.
  */
 
-export { normalizeIsrc } from './isrc';
-
 /** Namespaced by source — Spotify and Deezer ids collide otherwise (§4). */
 const audioKey = (t: Pick<PoolTrack, 'source' | 'id'>) => `audio:${trackKey(t)}`;
 
@@ -40,11 +38,6 @@ export async function resolveAudio(track: PoolTrack): Promise<AudioIdentity> {
   // desyncs players, since the seeded walk would skip it for some and not others.
   if (cacheable) await kv().set(key, identity, TTL.audio);
   return identity;
-}
-
-/** Cache-only peek, used by round selection to prefer already-known-good tracks. */
-export function peekAudio(track: PoolTrack) {
-  return kv().get<AudioIdentity>(audioKey(track));
 }
 
 /** A "no data" miss is a fact about the catalogue; anything else is weather. */
@@ -97,16 +90,24 @@ async function resolveUncached(
   }
 
   // --- Tier 3: iTunes Search.
-  const results = await searchItunes(`${track.title} ${primaryArtist}`);
-  for (const cand of results) {
-    if (!cand.previewUrl) continue;
-    const verdict = matches(subject, {
-      title: cand.trackName,
-      artist: cand.artistName,
-      album: cand.collectionName,
-      durationMs: cand.trackTimeMillis,
-    });
-    if (verdict.ok) return { identity: { tier: 3, provider: 'itunes', url: cand.previewUrl }, cacheable: true };
+  //
+  // iTunes is the tier most likely to fail — IP-limited to ~20/min — so its
+  // failures must reach `sawTransientFailure` just like Deezer's. Treating an
+  // outage as "not in the catalogue" would cache a tier-4 verdict for 30 days.
+  const itunes = await searchItunes(`${track.title} ${primaryArtist}`);
+  if (itunes.ok) {
+    for (const cand of itunes.results) {
+      if (!cand.previewUrl) continue;
+      const verdict = matches(subject, {
+        title: cand.trackName,
+        artist: cand.artistName,
+        album: cand.collectionName,
+        durationMs: cand.trackTimeMillis,
+      });
+      if (verdict.ok) return { identity: { tier: 3, provider: 'itunes', url: cand.previewUrl }, cacheable: true };
+    }
+  } else {
+    sawTransientFailure = true;
   }
 
   // --- Tier 4: unplayable.

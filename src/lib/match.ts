@@ -78,12 +78,19 @@ export function stripDiacritics(s: string): string {
 const stripPunctuation = (s: string) => s.replace(/[^\p{L}\p{N}\s]/gu, ' ');
 
 /**
+ * Compiled once at module scope. `SUFFIX_KEYWORDS` never varies, and
+ * `isQualifier` runs per bracketed group per title — building these inline cost
+ * 2500 RegExp constructions per 500-track dedupe pass.
+ */
+const QUALIFIER_RE = SUFFIX_KEYWORDS.map((k) => new RegExp(`\\b${k}\\b`));
+
+/**
  * True when a bracketed/dashed segment is a release qualifier rather than part
  * of the actual title. "(Acoustic)" is a qualifier; "(I Can't Get No)" is not.
  */
 function isQualifier(segment: string): boolean {
   const s = segment.toLowerCase();
-  return SUFFIX_KEYWORDS.some((k) => new RegExp(`\\b${k}\\b`).test(s));
+  return QUALIFIER_RE.some((re) => re.test(s));
 }
 
 /**

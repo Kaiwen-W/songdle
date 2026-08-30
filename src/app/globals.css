@@ -169,5 +169,5 @@ input,
 }
 .reduce-effects .scanlines::after { display: none; }
 .reduce-effects .fringe { text-shadow: none; }
-.reduce-effects body,
-body.reduce-effects { background-image: none; }
+/* The class is set on <html>, so body is always a descendant, never the target. */
+.reduce-effects body { background-image: none; }

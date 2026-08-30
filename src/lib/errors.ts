@@ -9,7 +9,8 @@ export type ErrorCode =
   | 'playlist-private'
   | 'playlist-editorial'
   | 'playlist-empty'
-  | 'playlist-too-short'
+  | 'no-artists'
+  | 'build-out-of-sequence'
   | 'no-playable-tracks'
   | 'rate-limited'
   | 'round-not-found'
@@ -42,9 +43,13 @@ export const ERROR_COPY: Record<ErrorCode, { title: string; detail: string }> = 
     title: 'NOTHING IN HERE',
     detail: 'That playlist has no playable tracks in it — only local files, podcasts, or nothing at all.',
   },
-  'playlist-too-short': {
-    title: 'PLAYLIST TOO SHORT',
-    detail: 'Fewer than 15 tracks means the same songs come round fast. Try a longer one.',
+  'no-artists': {
+    title: 'NO ARTISTS',
+    detail: 'Pick at least one artist — up to ten.',
+  },
+  'build-out-of-sequence': {
+    title: 'BUILD INTERRUPTED',
+    detail: 'That pool build lost its place. Start it again from the artist picker.',
   },
   'no-playable-tracks': {
     title: 'NO AUDIO FOUND',

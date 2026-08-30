@@ -5,8 +5,10 @@ original build brief; `README.md` is user-facing setup. This file is the part
 that isn't obvious from either — what was verified, what the brief got wrong,
 and which things look like bugs but aren't.
 
-Written 2026-08-18. All API findings below were confirmed by execution, not by
-reading docs. Re-run `npm run smoke` before trusting any of them.
+Written 2026-08-18; revised 2026-08-30 after a full code review — see "Review
+pass" below for what moved and why. All API findings below were confirmed by
+execution, not by reading docs. Re-run `npm run smoke` before trusting any of
+them.
 
 ---
 
@@ -21,14 +23,173 @@ The game is complete and playable end to end with **no credentials of any kind**
 | 2. `resolveAudio()` tier 1 + cache + limiter | Done |
 | 3. Audio proxy + Web Audio fragments | Done, verified at 0.1s with fades |
 | 4. Server-authoritative round loop | Done |
-| 5. Fallback tiers 2 & 3 + matcher tests | Done, 39 tests |
+| 5. Fallback tiers 2 & 3 + matcher tests | Done, 92 tests across 8 files |
 | 6. Artist mode, 3 depths, dedup, incremental | Done via Deezer |
 | 7. Deezer-native playlists | Done — this is now the *primary* path |
 | 8. Visual design pass | Done |
 | 9. Stats, sharing, daily mode | Done |
 | 10. Premium mode | **Cut** — see "Deliberately not built" |
 
-Not committed. The working tree holds everything.
+---
+
+## Review pass — 2026-08-30
+
+A full review (`code_review.md`, kept alongside this file) and the implementation
+of its findings: **36 files modified** (+814/−406) and **13 added** (924 lines,
+mostly tests). Tests went 39 → 94.
+
+Nothing about the three headline API findings changed — this was drift,
+hardening, and test coverage. The findings themselves are as true as they were
+on 2026-08-18.
+
+**Every behavioural claim here was verified against a running dev server**, not
+just compiled. `npm run smoke` was *not* re-run — it hits live third-party APIs
+and remains the first thing to do if anything looks wrong.
+
+### Bugs fixed
+
+1. **A retried artist-build step 502'd.** `state.byArtist[index] = tracks` writes
+   at an arbitrary index, so a skipped step left a **hole**;
+   `Array.prototype.map` preserves holes, so `map(l => l ?? [])` did not fill
+   them, and `capRoundRobin`'s `for…of` then read `undefined.length`. Both arrays
+   are materialised densely by index now — but the obvious fix is a trap, see
+   "The one thing the review got wrong" below.
+
+2. **The autocomplete could make a song unguessable.** `rankTracks` stopped
+   scanning after 65 candidates, but candidates accumulate in *pool* order and
+   are ranked *afterwards* — so a title-prefix match further down the pool was
+   never seen and the sort had nothing to promote. Reproduced: on a 200-track
+   pool, typing "a" could not reach "Alpha Wolf". The early exit is gone; a full
+   500-entry scan is sub-millisecond behind the 120ms debounce.
+
+3. **An iTunes outage poisoned the 30-day negative cache.** `searchItunes`
+   collapsed every failure into `[]`, making "iTunes is down" indistinguishable
+   from "not in the catalogue", so the tier-4 verdict was cached. It returns an
+   `ItunesOutcome` union now and feeds `sawTransientFailure` like the Deezer
+   tiers. Narrow today (tiers 0/1 short-circuit almost everything) but it becomes
+   a routine path the moment the Spotify Web API gate lifts.
+
+4. **`guessedKey` was shipping to the client.** `toView` passed `round.guesses`
+   through wholesale while `client-types.ts` declared only `{ outcome, label }`.
+   Harmless in content — it is the player's own guess echoed back — but it made
+   that file's stated guarantee false. Now projected field by field.
+
+5. **The reveal bar overflowed at every viewport.** Six widths renormalised to
+   exactly 100% plus five 2px gaps, with `shrink-0`. Gaps are subtracted from the
+   segments now. The "wraps to two rows" comment was also simply false; there was
+   no `flex-wrap`.
+
+6. **"Effects off" flashed on every page load.** The class was applied in an
+   effect, i.e. after hydration, so scanlines/vignette/drift/fringing painted for
+   one frame and then vanished — the exact flicker the toggle exists to prevent.
+   A blocking inline script in `layout.tsx` now stamps it before paint.
+
+7. **`PlayButton` asked the wrong question.** It gated on `player.ready` ("some
+   buffer is decoded"), which says nothing about *which* round. See the
+   `hasRound` note under "Things that look wrong but are deliberate".
+
+### Hardening
+
+- **Route bodies are validated, not cast** (`lib/validate.ts`). A
+  `PoolDescriptor` is an instruction to go and do upstream work:
+  `{ kind: 'artists', artistIds: [ …200 ids… ], depth: 'deep' }` previously
+  asked a single handler to build a 200-artist discography — the exact thing the
+  incremental route exists to avoid. `MAX_ARTISTS` moved to `config.ts` and is
+  enforced server-side. An unknown `kind` used to fall through a nested ternary
+  into the artist builder and die as a TypeError reported as 502; `buildPool`
+  uses an exhaustive `switch` now.
+- **Every upstream fetch has a timeout** (`UPSTREAM_TIMEOUT_MS`, and
+  `AUDIO_TIMEOUT_MS` for the streaming proxy). This matters more here than
+  usual: the limiters hold a concurrency slot for the whole duration of a task,
+  so one hung request cost 1 of 8 slots process-wide for the life of the warm
+  instance. Same-origin browser fetches are deliberately left alone.
+- **`getPool` checks the fallback descriptor hashes to the requested poolId**,
+  so a stale client cannot be handed a different pool than it asked for.
+- **The Spotify token request is deduped** on the in-flight promise, and the 429
+  retry loop re-reads the token each attempt — it can sleep 30s per attempt,
+  which is long enough for a cached token to expire mid-loop.
+
+### Honest copy
+
+- **"Trimmed" no longer means "unplayable".** A 100-track playlist with 12
+  preview-less tracks used to be reported as *"Trimmed to the first 88 of 100
+  tracks."* Nothing was trimmed. `Pool.unplayable` is counted separately and
+  `trimmed` now means the cap actually cut the list short. Verified live on
+  "Rock Essentials": *"12 of 100 tracks have no preview available."*
+- **Two new error codes**, `no-artists` and `build-out-of-sequence`. Reusing
+  `bad-input` for artist-build failures told the player *"NOT A PLAYLIST LINK —
+  paste a Spotify or Deezer playlist link"*, which is nonsense from the artist
+  picker.
+- Landing-page examples show the **service**, not a hard-coded track count that
+  drifts as the playlists are edited.
+
+### Structural
+
+- `toView` extracted to `lib/round-view.ts` and now returns `ClientRound`
+  directly — `RoundView` is deleted. The wire contract has one definition, and a
+  widening is a compile error. See "The one function that must not leak".
+- `config.ts` split; env reads live in `config.server.ts` behind `server-only`,
+  so they no longer inline into the client bundle.
+- `toClientPool` in `pool.ts` — the pool-side counterpart to `toView`. The two
+  routes that return a pool had three different wordings of the same warning
+  between them.
+- `guess`/`skip` in the store collapse to one `move()`; `finishIfOver` uses
+  `trackKey()` instead of a hand-rolled template.
+- `RoundResult`'s duplicated playback logic → one `playFull` callback;
+  `FULL_PREVIEW_MS` replaces `30_000` hard-coded in three places.
+- `app/error.tsx` and `app/not-found.tsx` — every *expected* failure had typed
+  copy and the unexpected one dropped the player onto Next's default page.
+- Open Graph / Twitter metadata: the game's end state is a COPY SCORE button, so
+  shared links are a core path.
+- Cross-tab `storage` sync for `stats.ts` and `prefs.ts`.
+- Two measured hot paths: `isQualifier` compiled 24 regexes per call (2500 per
+  500-track dedupe pass), and `TokenBucket.drain` fanned out a poll timer per
+  queued caller. Both now compile/allocate once. See landmines.
+
+### Dead code removed
+
+`peekAudio`, `usingMemoryKv`, `isQuotaError`, `audioLoading`/`audioError` in the
+store, `RoundState.offsetMs` and `PlayButton`'s `offsetMs` prop, `GuessRow`'s
+unused `disabled` prop, the `playlist-too-short` error code, and the re-exports
+from `pool.ts` and `resolve.ts` that nothing imported.
+
+Several carried docstrings asserting a use that did not exist — `peekAudio`
+claimed round selection consulted it; `usingMemoryKv` claimed the UI reported
+in-memory mode. Those comments were the real cost.
+
+`fetchPlaylistMeta`/`fetchPlaylistTracks`/`fetchArtist` in `spotify.ts` and
+`SPOTIFY_REDIRECT_URI` are **kept** — unreachable but deliberate, now with
+comments saying so and warning that nothing will tell you if they rot.
+
+### The one thing the review got wrong
+
+The review's fix for bug 1 was to range-check `index`. That stops the crash but
+is **not sufficient**, which only showed up when the route was actually exercised:
+a first request with `index: 2` was accepted (2 is in range for 3 artists) and
+returned **HTTP 200 with a one-artist pool named "Queen, D, E"**. A silent wrong
+answer is worse than the 502 it replaced.
+
+Steps must be *sequenced*, not merely in range: step N is refused unless 0..N-1
+are present in the build state. A genuine retry still works, which is what the
+route's docstring promises.
+
+Worth internalising: range-checking an index into a structure that is being
+*accumulated* is not the same as validating the accumulation's state.
+
+### Verified end to end after the changes
+
+| Check | Result |
+| --- | --- |
+| Deezer pool build | "Rock Essentials", 88 tracks, honest unplayable warning |
+| Spotify embed pool build | "All Out 80s", 100 tracks, tier-0 audio at 360565 bytes |
+| Round create / guess / skip | correct stage ladder, no `guessedKey` on the wire |
+| Win path | `status: won`, track revealed, `fullMs` from config |
+| **Daily determinism** | two independent rounds on one pool → both "Back In Black" |
+| Reveal | `previewUrl` absent on both won and lost |
+| Audio proxy | 200, 479827 bytes, `audio/mpeg`, `private, no-store` |
+| Validation | out-of-sequence / oversized / unknown-kind all 400 with fitting copy |
+| Pages | `/`, `/play`, `/artists`, `/stats` → 200; `/nope` → 404 |
+| typecheck / lint / test / build | clean, clean, 94 passing, compiles |
 
 ---
 
@@ -99,8 +260,8 @@ The user chose "Deezer-primary now, Spotify later". So:
   and left in place. Nothing needs rearchitecting if Premium is activated —
   `npm run smoke` will start clearing 2/5/6 and Spotify links will resolve
   through `descriptorFromInput()` in `src/app/api/pool/route.ts`.
-- The landing input says "Deezer playlist link"; Spotify links still parse and
-  route, and fail with a typed error rather than a crash.
+- The landing input asks for "a Spotify or Deezer playlist link" — both genuinely
+  work, Spotify's via the embed path below rather than the Web API.
 
 **Deezer-native pools skip audio resolution entirely** — their tracks arrive with
 `preview` already populated, so `resolveUncached()` short-circuits on
@@ -162,9 +323,11 @@ fails the build loudly, which is intentional.
 
 | File | Responsibility |
 | --- | --- |
-| `lib/config.ts` | Ladder, caps, TTLs. Single source of truth — `MAX_GUESSES` is derived from `LADDER_MS.length` so they can't drift |
+| `lib/config.ts` | Ladder, caps, TTLs. Single source of truth — `MAX_GUESSES` is derived from `LADDER_MS.length` so they can't drift. Client-safe: it is bundled into the browser |
+| `lib/config.server.ts` | The env-derived half (`SPOTIFY_MARKET`, `ITUNES_COUNTRY`, `SPOTIFY_REDIRECT_URI`), behind `server-only` so `process.env` reads never reach the client bundle |
 | `lib/types.ts` | Domain types. `AudioIdentity` is the important one |
-| `lib/client-types.ts` | Exactly what crosses the wire. Kept separate so the client's knowledge is auditable at a glance |
+| `lib/client-types.ts` | Exactly what crosses the wire. Kept separate so the client's knowledge is auditable at a glance. `toView` returns `ClientRound` directly, so a widening here is a compile error rather than a silent leak |
+| `lib/validate.ts` | Runtime guards for untrusted route bodies. Pure, no `server-only` |
 | `lib/kv.ts` | Upstash Redis or in-process Map. `setIfAbsent` gives daily snapshots NX semantics |
 | `lib/limiter.ts` | Module-level token buckets per origin. **Must stay singletons** |
 | `lib/deezer.ts` | Deezer client. Every read goes through `deezerGet` |
@@ -178,16 +341,24 @@ fails the build loudly, which is intentional.
 | `lib/seed.ts` | Seeded permutation + `poolIdFor` + UTC date stamp |
 | `lib/pool.ts` | Pool build/read/rebuild, daily snapshot |
 | `lib/artists.ts` | Artist search and per-artist track collection |
-| `lib/round.ts` | Round lifecycle, seeded walk, `toView()` projection |
+| `lib/round.ts` | Round lifecycle and the seeded walk. Re-exports `toView` |
+| `lib/round-view.ts` | `toView()` alone. Pure and free of `server-only` so the no-leak guarantee is unit-testable — see `round-view.test.ts` |
 | `lib/audio.ts` | Client Web Audio engine |
 | `lib/stats.ts`, `lib/prefs.ts` | localStorage behind `useSyncExternalStore` |
 | `store/game.ts` | Zustand client state |
 
 ### The one function that must not leak
 
-`toView()` in `lib/round.ts` is the **only** place a `RoundState` becomes a
-response body. It omits `answer`/`answerKey`/`audio` while in progress. If you
-add a round endpoint, project through `toView()` — do not serialise `RoundState`.
+`toView()` in `lib/round-view.ts` is the **only** place a `RoundState` becomes a
+response body. It omits `answer`/`answerKey`/`audio` while in progress, projects
+`guesses` field by field so `guessedKey` never ships, and strips `previewUrl`
+from the revealed track even after the round is over. If you add a round
+endpoint, project through `toView()` — do not serialise `RoundState`.
+
+It lives in its own module, free of `server-only`, purely so this can be
+asserted: `round-view.test.ts` checks the serialised body for the title, artist,
+ISRC, track key, and CDN URL. Leaving it in `round.ts` made that untestable,
+because `server-only` throws under plain Node.
 
 ---
 
@@ -250,7 +421,14 @@ the relevant area, keep the test.
 
 6. **`recordResult` mutated the cached stats object.** Under
    `useSyncExternalStore` the snapshot is compared by reference, so the stats
-   screen would never re-render. It returns a new object now.
+   screen would never re-render. It returns a new object now. Pinned by
+   `stats.test.ts`: *"returns a NEW object rather than mutating the cached
+   snapshot"*.
+
+The 2026-08-30 review added four more, all now covered by tests — the sparse
+`byArtist` crash (`dedupe.test.ts`), the autocomplete early exit, the iTunes
+negative-cache hole, and `guessedKey` on the wire (`round-view.test.ts`). See
+"Review pass" for the detail.
 
 ---
 
@@ -259,7 +437,10 @@ the relevant area, keep the test.
 - **`bytes: 0` after `decodeAudioData`.** It detaches the ArrayBuffer. The
   `seconds: 29.99` in the same reading is the real proof of decoding.
 - **`normalizeIsrc` lives alone in `lib/isrc.ts`.** Only because `resolve.ts` is
-  `server-only` and the test can't import it. Don't merge it back.
+  `server-only` and neither the test nor `smoke.ts` could import it. Both import
+  it from there now, so `smoke.ts` assertion 6 exercises the real normaliser
+  rather than a copy that can drift. Don't merge it back, and don't reintroduce
+  a local copy in the script.
 - **`remix` / `acoustic` / `demo` / `instrumental` are NOT in `SUFFIX_KEYWORDS`.**
   They denote a different *recording*; stripping them would let the tier-2/3
   matcher accept a remix as the original. `live` **is** stripped, because the
@@ -275,12 +456,26 @@ the relevant area, keep the test.
   failure must not mark a playable track unplayable for 30 days — in daily mode
   that desyncs players, since the seeded walk would skip it for some and not
   others. `resolveUncached` returns `{ identity, cacheable }`.
+  **All three search tiers must feed `sawTransientFailure`.** `searchItunes`
+  originally returned `[]` for every failure mode, which made "iTunes is down"
+  indistinguishable from "not in the catalogue" and cached the resulting tier-4
+  verdict for 30 days. It returns an `ItunesOutcome` union now. Any new tier
+  must report its failures the same way, or it reopens the same hole.
 - **The attempt budget counts candidates *walked*, not network calls.** That's
   what makes a warm cache and a cold cache traverse the same prefix, which daily
   determinism depends on.
 - **`PlayButton` is mounted with `key={round.roundId}`.** That's the state reset;
   there is deliberately no `useEffect` doing it, because the ESLint rule
   `react-hooks/set-state-in-effect` (React 19) rejects that pattern.
+- **`FragmentPlayer.hasRound(roundId)`, not a bare `ready` flag.** "Some buffer
+  is decoded" says nothing about *which* round it belongs to, so gating on it
+  meant correctness depended on `startRound` having called `reset()` —
+  `resumeRound` doesn't. Ask the question you actually mean.
+- **The autocomplete scans the whole pool on every keystroke.** There used to be
+  an early exit after 65 candidates; it broke ranking, because candidates
+  accumulate in pool order but are sorted afterwards, so a title-prefix match
+  further down was never seen and a song in the pool could be unguessable. The
+  full scan is sub-millisecond behind the 120ms debounce. Don't re-add it.
 - **`RoundResult`'s `playingFull` initialises to `true`.** The reveal auto-plays
   on mount, so the effect only ever clears it — same lint rule.
 
@@ -314,7 +509,7 @@ Documented in the README rather than papered over.
 
 ```bash
 npm run smoke      # third-party assumptions — run FIRST when anything is odd
-npm test           # 39 matcher/dedup tests
+npm test           # 92 tests: matcher, dedup, isrc, seed, round-view, share, stats, validate
 npm run typecheck
 npm run lint
 npx next build
@@ -353,6 +548,22 @@ for placeholders and were raised to full `phosphor-dim`. `/80` passes at 4.51 on
 bezel, which is the floor. Don't add new sub-80% text opacities without
 re-running the check.
 
+### Re-measured 2026-08-30 (dev server, warm)
+
+Two of the numbers above were re-checked after the review pass and still hold:
+
+- "Rock Essentials" is **88/100 playable** — unchanged, and now reported to the
+  player as 12 missing previews rather than as a trim.
+- The Deezer preview proxy still returns **479827 bytes** of `audio/mpeg`; the
+  Spotify embed tier-0 preview returns 360565.
+
+Measured for the first time:
+
+- `isQualifier` compiled **2500 RegExps per 500-track dedupe pass** before being
+  hoisted to module scope.
+- `TokenBucket` scheduled **1375 timers, 63 concurrently pending**, for 40 queued
+  tasks at the `deezerLimiter`'s shape before the single-handle guard.
+
 ---
 
 ## If you pick this up next
@@ -373,17 +584,54 @@ Highest-value work, roughly in order:
    `?pool=` query param on `/` would be a small, high-value addition.
 4. The `recentKeys` exclusion lives in client state, so it resets on reload.
    Moving it to `sessionStorage` would make endless mode repeat less.
-5. No E2E tests are committed. The unit tests cover the matcher and pool shaping;
-   everything else was verified by hand-driven Playwright.
+5. No E2E tests are committed. The unit tests cover the pure modules — matcher,
+   pool shaping, seeding, the round projection, share text, stats, and route
+   input validation. Everything touching I/O was verified by hand-driven
+   Playwright, because `server-only` keeps those modules out of vitest by
+   design.
 6. `capRoundRobin` is only exercised when a pool exceeds 500 tracks, which needs
    several prolific artists. It has unit tests but has never run against a real
    over-cap pool.
+
+### Knowingly left undone by the 2026-08-30 pass
+
+Not oversights — judgement calls, recorded so they don't get rediscovered as
+bugs. `code_review.md` has the full reasoning.
+
+- **`applyMove` is still a read-modify-write with no CAS.** Two moves submitted
+  in parallel on one round both read stage N and both write N+1, so the later
+  write wins and a move is silently dropped. It can only ever cost the player a
+  guess, never grant one, so it is documented in the function rather than
+  locked. Fixing it properly means a `version` field on `RoundState` and a
+  compare-and-set write.
+- **`GuessRow` no longer takes a `disabled` prop.** Arguably it should be
+  disabled between submitting a guess and the response arriving, but there is no
+  in-flight state to drive that and inventing one was beyond the review's scope.
+  Deleted rather than left dangling.
+- **No dev-mode banner for in-memory KV.** `usingMemoryKv` was deleted rather
+  than wired up; a banner is a feature, not a cleanup. The "don't deploy without
+  Upstash" landmine still stands and is now the only warning.
+- **`next.config.ts` still has no `images` config.** Art hostnames vary per
+  track and region, so `remotePatterns` would render a broken image for any host
+  not enumerated — worse than the plain `<img>` tags. The reasoning is in the
+  config file so the next reader doesn't re-litigate it.
 
 ### Landmines
 
 - Don't make the rate limiters per-request. Two simultaneous players would each
   spend the full budget. (They're per warm serverless instance already, which is
   why the configured rates leave headroom under Deezer's ~50/5s ceiling.)
+- Don't drop the single `timer` handle in `TokenBucket.drain()`. `drain` is
+  called from `run`, from each completion's `finally`, and from its own timer,
+  so without the guard every queued caller starts its own 15ms poll loop —
+  measured at 1375 timers and 63 concurrently pending for 40 queued tasks.
+- Don't relax the incremental build's **sequencing** check to a bare range
+  check. `byArtist[index]` at an unreached index leaves a **hole**;
+  `Array.prototype.map` preserves holes (so `map(l => l ?? [])` does not fill
+  them) and `for…of` yields `undefined`, which used to 502. Range-checking alone
+  fixes the crash and replaces it with something worse — a `index: 2` first
+  request returns 200 and a one-artist pool named after three. Step N requires
+  steps 0..N-1 to be present.
 - Don't deploy without Upstash. The in-memory KV gives each instance its own Map;
   rounds vanish at random and daily snapshots stop being shared.
 - Don't turn the seeded walk into a random-retry loop. Daily mode's whole promise
@@ -397,5 +645,13 @@ Highest-value work, roughly in order:
   asymmetry is load-bearing.
 - Don't drop `BROWSER_UA` from `spotify-embed.ts`. A default fetch user-agent
   gets a different payload.
+- Don't move env reads back into `config.ts`. It is imported by client
+  components, so anything there is inlined into the browser bundle;
+  `config.server.ts` exists to make that boundary the build's problem rather
+  than the reader's.
+- Don't drop `-H 127.0.0.1` from the `dev` script. Next binds `0.0.0.0` by
+  default (verified in `node_modules/next/dist/docs/…/06-cli/next.md`), which
+  both exposes the dev server on the local network and lets you browse to a
+  hostname the Spotify callback won't match.
 - `AGENTS.md` is regenerated by `next dev`; leave it in diffs rather than
   reverting it.

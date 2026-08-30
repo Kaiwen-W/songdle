@@ -1,5 +1,6 @@
 import 'server-only';
 import { spotifyEmbedLimiter } from './limiter';
+import { UPSTREAM_TIMEOUT_MS } from './config';
 import { AppError } from './errors';
 import type { PoolTrack } from './types';
 
@@ -67,6 +68,7 @@ async function fetchEntity(playlistId: string): Promise<EmbedEntity> {
     fetch(`https://open.spotify.com/embed/playlist/${playlistId}`, {
       headers: { 'user-agent': BROWSER_UA, accept: 'text/html' },
       cache: 'no-store',
+      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     }),
   );
 

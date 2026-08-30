@@ -5,7 +5,9 @@ import { LADDER_MS, MAX_GUESSES, MAX_RESOLVE_ATTEMPTS, PREFETCH_COUNT, TTL } fro
 import { AppError } from './errors';
 import { getDailySnapshot, getPool } from './pool';
 import { resolveAudio } from './resolve';
+import { toView } from './round-view';
 import { seedFrom, seededPermutation, utcDateStamp } from './seed';
+import type { ClientRound } from './client-types';
 import type { GameMode, Pool, PoolTrack, RoundState } from './types';
 import { trackKey } from './types';
 
@@ -16,46 +18,12 @@ import { trackKey } from './types';
 
 const roundRedisKey = (id: string) => `round:${id}`;
 
-/** What the client is allowed to see mid-round. */
-export interface RoundView {
-  roundId: string;
-  poolId: string;
-  mode: GameMode;
-  stage: number;
-  /** Cumulative ms of audio unlocked at the current stage. */
-  unlockedMs: number;
-  maxGuesses: number;
-  guesses: RoundState['guesses'];
-  status: RoundState['status'];
-  /** Present only once the round is won or lost. */
-  track?: PoolTrack;
-  /** Full preview length, so the reveal screen can play it all. */
-  fullMs?: number;
-}
-
 /**
- * Project round state down to what the client may see. This is the only place
- * a round becomes a response body — the answer must never leak past it.
+ * Re-exported so callers keep importing the projection from the round module.
+ * It lives in `round-view.ts` because this file is `server-only` and the no-leak
+ * guarantee has to be unit-testable.
  */
-export function toView(round: RoundState): RoundView {
-  const finished = round.status !== 'in-progress';
-  // Spotify embed pools carry a directly playable CDN URL on the track itself.
-  // The reveal is not a spoiler, but keeping "no origin URL ever reaches the
-  // client" unconditional is a simpler guarantee than one with an exception.
-  const answer: PoolTrack = { ...round.answer };
-  delete answer.previewUrl;
-  return {
-    roundId: round.id,
-    poolId: round.poolId,
-    mode: round.mode,
-    stage: round.stage,
-    unlockedMs: LADDER_MS[Math.min(round.stage, LADDER_MS.length - 1)],
-    maxGuesses: MAX_GUESSES,
-    guesses: round.guesses,
-    status: round.status,
-    ...(finished ? { track: answer, fullMs: 30_000 } : {}),
-  };
-}
+export { toView };
 
 // ------------------------------------------------------------------ selection
 
@@ -146,10 +114,6 @@ export async function createRound(opts: {
     answerKey: trackKey(track),
     answer: track,
     audio,
-    // Preview mode always starts at the top of the 30s clip. Note that the clip
-    // itself often begins partway into the song (§4) — so this is the start of
-    // the fragment, not of the song.
-    offsetMs: 0,
     stage: 0,
     guesses: [],
     status: 'in-progress',
@@ -173,11 +137,18 @@ async function save(round: RoundState) {
 /**
  * Apply a guess or a skip. Correctness is decided here and nowhere else — a
  * client-side check could simply be patched out in the console (§6).
+ *
+ * KNOWN: this is a read-modify-write with no CAS. Two moves submitted in
+ * parallel on the same round both read stage N and both write N+1, so the later
+ * write wins and one move is silently dropped. That can only ever cost the
+ * player a guess, never grant one, which is why it is tolerated rather than
+ * locked — but if this ever needs to be airtight, store a monotonic `version`
+ * on `RoundState` and write it compare-and-set.
  */
 export async function applyMove(
   roundId: string,
   move: { type: 'guess'; trackKey: string; label?: string } | { type: 'skip' },
-): Promise<RoundView> {
+): Promise<ClientRound> {
   const round = await loadRound(roundId);
   if (round.status !== 'in-progress') throw new AppError('round-over', `round ${roundId} already ${round.status}`, 409);
 

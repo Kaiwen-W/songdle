@@ -61,9 +61,28 @@ export function loadStats(): Stats {
   return cached;
 }
 
+/**
+ * Adopt writes from another tab. Dropping the cache rather than parsing here
+ * keeps `loadStats` the single reader, and the new object identity is what
+ * makes `useSyncExternalStore` re-render.
+ */
+function onStorage(e: StorageEvent) {
+  if (e.key !== null && e.key !== KEY) return;
+  cached = null;
+  listeners.forEach((l) => l());
+}
+
 export function subscribeStats(cb: () => void): () => void {
+  if (!listeners.size && typeof window !== 'undefined') {
+    window.addEventListener('storage', onStorage);
+  }
   listeners.add(cb);
-  return () => listeners.delete(cb);
+  return () => {
+    listeners.delete(cb);
+    if (!listeners.size && typeof window !== 'undefined') {
+      window.removeEventListener('storage', onStorage);
+    }
+  };
 }
 
 export const loadStatsServer = () => SERVER_SNAPSHOT;

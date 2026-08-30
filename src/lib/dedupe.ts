@@ -60,9 +60,13 @@ export function dedupeTracks(
  */
 export function capRoundRobin(byArtist: PoolTrack[][], cap = POOL_CAP): PoolTrack[] {
   const out: PoolTrack[] = [];
+  // Tolerate holes and nullish entries. An incremental artist build writes
+  // `byArtist[index]` at an arbitrary index, so a skipped step leaves a sparse
+  // array — and `for…of` yields `undefined` for a hole rather than skipping it.
+  const lists = byArtist.filter(Boolean);
   for (let i = 0; out.length < cap; i++) {
     let placedAny = false;
-    for (const list of byArtist) {
+    for (const list of lists) {
       if (i >= list.length) continue;
       out.push(list[i]);
       placedAny = true;
