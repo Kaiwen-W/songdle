@@ -1,0 +1,94 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { LADDER_MS } from '@/lib/config';
+
+/**
+ * The segmented reveal bar as a phosphor burn-in meter (§9's signature element).
+ *
+ * Segment widths are proportional to each stage's share of the ladder, so the
+ * bar is a picture of the ladder rather than six equal boxes. As a segment
+ * unlocks it flares to full white and decays back to amber over ~400ms, the way
+ * phosphor persistence actually looked. Previously-lit segments keep a faint
+ * ghost — that is the burn-in.
+ *
+ * This is the one element that should be elaborate; everything else stays quiet.
+ */
+
+/** Per-stage share of the ladder, so segment widths reflect real durations. */
+const SEGMENT_SHARE = LADDER_MS.map((ms, i) => ms - (i === 0 ? 0 : LADDER_MS[i - 1]));
+const TOTAL = SEGMENT_SHARE.reduce((a, b) => a + b, 0);
+
+/**
+ * Widths in percent, proportional to each stage's share of the ladder.
+ *
+ * The raw proportions are extreme — the 100ms segment is 0.7% of the total and
+ * the last is 60% — so each gets a floor and the set is renormalised to 100%.
+ * The result still reads as "increasing width" without the first three
+ * collapsing to invisible slivers.
+ *
+ * These must be fixed widths, not flex-grow: letting the segments grow equalises
+ * them and destroys the proportionality that makes the bar a picture of the
+ * ladder rather than six boxes.
+ */
+const MIN_SHARE = 0.05;
+const SEGMENT_WIDTHS = (() => {
+  const floored = SEGMENT_SHARE.map((s) => Math.max(s / TOTAL, MIN_SHARE));
+  const sum = floored.reduce((a, b) => a + b, 0);
+  return floored.map((f) => (f / sum) * 100);
+})();
+
+function label(ms: number): string {
+  return ms < 1000 ? `${ms} MS` : `${(ms / 1000).toFixed(ms % 1000 === 0 ? 0 : 1)} SECONDS`;
+}
+
+export function RevealBar({ stage }: { stage: number }) {
+  const [flaring, setFlaring] = useState<number | null>(null);
+  const previous = useRef(stage);
+
+  useEffect(() => {
+    if (stage > previous.current) {
+      setFlaring(stage);
+      const t = setTimeout(() => setFlaring(null), 400);
+      previous.current = stage;
+      return () => clearTimeout(t);
+    }
+    previous.current = stage;
+  }, [stage]);
+
+  const unlockedMs = LADDER_MS[Math.min(stage, LADDER_MS.length - 1)];
+
+  return (
+    <div className="w-full">
+      {/* Segments wrap to two rows on narrow screens (§9). */}
+      <div className="flex w-full gap-0.5">
+        {SEGMENT_WIDTHS.map((width, i) => {
+          const lit = i <= stage;
+          const isCurrent = i === stage;
+          return (
+            <div
+              key={i}
+              style={{ width: `${width}%` }}
+              className={[
+                'h-3 shrink-0 transition-colors duration-300',
+                lit ? 'bg-phosphor' : 'bg-phosphor-ghost/25',
+                // Burn-in: segments lit earlier keep a faint ghost.
+                lit && !isCurrent ? 'opacity-60' : '',
+                flaring === i ? 'flare' : '',
+              ].join(' ')}
+            />
+          );
+        })}
+      </div>
+
+      <div className="mt-2 flex items-baseline justify-between">
+        <span className="hud text-phosphor text-xs sm:text-sm" aria-live="polite">
+          {label(unlockedMs)}
+        </span>
+        <span className="hud text-phosphor-dim text-[10px] sm:text-xs">
+          UNLOCKED
+        </span>
+      </div>
+    </div>
+  );
+}

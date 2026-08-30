@@ -1,0 +1,99 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { fragmentPlayer } from '@/lib/audio';
+
+/**
+ * The primary action (§10.3): large, circular, centred, high contrast.
+ *
+ * Also the gesture that unlocks the AudioContext — browsers will not start
+ * audio outside a user gesture handler, so the first press does double duty
+ * (§4).
+ */
+export function PlayButton({
+  roundId,
+  unlockedMs,
+  offsetMs = 0,
+  onError,
+}: {
+  roundId: string;
+  unlockedMs: number;
+  offsetMs?: number;
+  onError?: (message: string) => void;
+}) {
+  const [state, setState] = useState<'idle' | 'loading' | 'playing'>('idle');
+  const [progress, setProgress] = useState(0);
+  const raf = useRef<number | null>(null);
+
+  // NOTE: this component is mounted with key={roundId} by its parent, so a new
+  // round remounts it and resets state. That is React's prescribed way to reset
+  // on a prop change — an effect that setStates on [roundId] cascades a render.
+
+  useEffect(() => () => {
+    if (raf.current) cancelAnimationFrame(raf.current);
+  }, []);
+
+  async function press() {
+    if (state === 'playing') return;
+    const player = fragmentPlayer();
+
+    try {
+      if (!player.ready) {
+        setState('loading');
+        await player.load(roundId);
+      }
+
+      setState('playing');
+      const startedAt = performance.now();
+      const tick = () => {
+        const elapsed = performance.now() - startedAt;
+        setProgress(Math.min(elapsed / unlockedMs, 1));
+        if (elapsed < unlockedMs) raf.current = requestAnimationFrame(tick);
+      };
+      raf.current = requestAnimationFrame(tick);
+
+      await player.play(offsetMs, unlockedMs);
+    } catch (e) {
+      onError?.(e instanceof Error ? e.message : 'audio failed');
+    } finally {
+      if (raf.current) cancelAnimationFrame(raf.current);
+      setProgress(0);
+      setState('idle');
+    }
+  }
+
+  const label = state === 'loading' ? 'LOADING' : state === 'playing' ? 'PLAYING' : 'PRESS TO LISTEN';
+
+  return (
+    <div className="flex flex-col items-center gap-3">
+      <button
+        type="button"
+        onClick={press}
+        disabled={state === 'loading'}
+        aria-label={`Play ${unlockedMs} milliseconds of the song`}
+        className="relative grid h-28 w-28 place-items-center rounded-full bg-bezel bevel
+                   text-phosphor transition-colors hover:bg-phosphor-ghost/20
+                   disabled:cursor-wait sm:h-32 sm:w-32"
+        style={{ borderRadius: '9999px' }}
+      >
+        {/* Progress sweep: a conic wipe over the unlocked duration. */}
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-1.5 rounded-full"
+          style={{
+            background:
+              progress > 0
+                ? `conic-gradient(var(--phosphor) ${progress * 360}deg, transparent 0deg)`
+                : 'transparent',
+            opacity: 0.25,
+          }}
+        />
+        <span aria-hidden className="text-4xl leading-none">
+          {state === 'playing' ? '❚❚' : '▶'}
+        </span>
+      </button>
+
+      <span className="hud text-xs text-phosphor-dim">{label}</span>
+    </div>
+  );
+}

@@ -1,0 +1,173 @@
+@import "tailwindcss";
+
+/**
+ * Visual direction: CRT arcade cabinet, amber phosphor (§9).
+ *
+ * Amber rather than the stock neon-green-on-black, and grounded in how CRTs
+ * actually behaved — phosphor persistence, shadow-mask misconvergence, slow
+ * brightness drift — rather than a scanline filter laid over a modern design.
+ *
+ * Contrast ratios below are measured against --void unless stated. Every text
+ * tone is also checked against --bezel, the lighter surface that guess slots and
+ * panels use, where each ratio drops by roughly a point.
+ */
+:root {
+  --void: #0a0806; /* cabinet black, slightly warm */
+  --phosphor: #ffb000; /* amber; 10.9:1 on void, 8.9:1 on bezel */
+  --phosphor-dim: #c89320; /* readable dim tone; 7.3:1 on void, 5.9:1 on bezel */
+  --phosphor-ghost: #7a5400; /* DECORATION ONLY — 2.9:1, fails AA, never text */
+  --converge-cyan: #00e5d4; /* misconvergence fringe + focus ring; 12.5:1 */
+  --converge-magenta: #ff3d9a; /* other fringe + error state; 6.1:1 */
+  --bezel: #1c1a17; /* panel and inactive surface */
+
+  --bevel: 3px;
+}
+
+@theme inline {
+  --color-void: var(--void);
+  --color-phosphor: var(--phosphor);
+  --color-phosphor-dim: var(--phosphor-dim);
+  --color-phosphor-ghost: var(--phosphor-ghost);
+  --color-cyan: var(--converge-cyan);
+  --color-magenta: var(--converge-magenta);
+  --color-bezel: var(--bezel);
+
+  --font-display: var(--font-silkscreen), ui-monospace, monospace;
+  --font-mono: var(--font-plex-mono), ui-monospace, "Courier New", monospace;
+
+  --radius-none: 0px;
+}
+
+html {
+  background: var(--void);
+  color-scheme: dark;
+}
+
+body {
+  background: var(--void);
+  color: var(--phosphor);
+  font-family: var(--font-mono);
+  /* Vignette and edge darkening — restrained; heavy curvature wrecks legibility. */
+  background-image: radial-gradient(ellipse at 50% 40%, transparent 40%, rgb(0 0 0 / 0.55) 100%);
+  background-attachment: fixed;
+  min-height: 100dvh;
+}
+
+/* Hard edges everywhere — this is an arcade panel, not a card UI. */
+button,
+input,
+[role="option"] {
+  border-radius: 0;
+}
+
+/* ---------------------------------------------------------------- typography */
+
+.hud {
+  font-family: var(--font-display);
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+}
+
+/**
+ * Shadow-mask misconvergence: a 1px cyan/magenta fringe on large type only.
+ * This is what a misaligned CRT actually looked like, and it is far more
+ * specific than adding a glow. Never used as a fill for large areas.
+ */
+.fringe {
+  text-shadow:
+    -1px 0 0 var(--converge-cyan),
+    1px 0 0 var(--converge-magenta);
+}
+
+/* -------------------------------------------------------------------- chrome */
+
+.panel {
+  background: var(--bezel);
+  border: var(--bevel) solid var(--phosphor-ghost);
+}
+
+/* Chunky arcade bevel: light from the top-left, shadow bottom-right. */
+.bevel {
+  border: var(--bevel) solid;
+  border-color: var(--phosphor-dim) var(--phosphor-ghost) var(--phosphor-ghost) var(--phosphor-dim);
+}
+
+.bevel-inset {
+  border: var(--bevel) solid;
+  border-color: var(--phosphor-ghost) var(--phosphor-dim) var(--phosphor-dim) var(--phosphor-ghost);
+}
+
+/* Keyboard focus: 2px cyan offset outline, passes contrast on both surfaces. */
+:where(a, button, input, [tabindex]):focus-visible {
+  outline: 2px solid var(--converge-cyan);
+  outline-offset: 2px;
+}
+
+/* --------------------------------------------------------------------- motion */
+
+/**
+ * Very slow, very low-amplitude brightness drift on the cabinet. Barely
+ * perceptible by design — if you can see it flicker, it is too strong.
+ */
+@keyframes cabinet-drift {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.985; }
+}
+
+.cabinet {
+  animation: cabinet-drift 7s ease-in-out infinite;
+}
+
+/**
+ * Phosphor persistence on the reveal bar: a newly unlocked segment flares to
+ * full white and decays back to amber over ~400ms.
+ */
+@keyframes phosphor-flare {
+  0% { background-color: #fff; box-shadow: 0 0 12px rgb(255 255 255 / 0.9); }
+  100% { background-color: var(--phosphor); box-shadow: 0 0 0 rgb(255 255 255 / 0); }
+}
+
+.flare {
+  animation: phosphor-flare 400ms ease-out;
+}
+
+/* Faint scanline texture. Removed entirely under reduced motion. */
+.scanlines::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 50;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgb(0 0 0 / 0.16) 0px,
+    rgb(0 0 0 / 0.16) 1px,
+    transparent 1px,
+    transparent 3px
+  );
+}
+
+/**
+ * Accessibility floor (§9): prefers-reduced-motion kills flicker, scanlines,
+ * and phosphor decay entirely. `.reduce-effects` is the in-app toggle and does
+ * the same thing independently of the OS setting.
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+  .scanlines::after { display: none; }
+}
+
+.reduce-effects .cabinet,
+.reduce-effects .flare {
+  animation: none !important;
+}
+.reduce-effects .scanlines::after { display: none; }
+.reduce-effects .fringe { text-shadow: none; }
+.reduce-effects body,
+body.reduce-effects { background-image: none; }
