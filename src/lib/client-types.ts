@@ -46,6 +46,23 @@ export interface ClientRound {
   fullMs?: number;
 }
 
+/** An album search hit for the in-round album lookup. */
+export interface ClientAlbum {
+  id: string;
+  title: string;
+  artist: string;
+  art?: string;
+  trackCount?: number;
+}
+
+/** One entry of an album's tracklist. Read-only reference, never playable. */
+export interface ClientAlbumTrack {
+  title: string;
+  artist: string;
+  durationMs: number;
+  position: number;
+}
+
 export interface ApiError {
   error: string;
   title: string;

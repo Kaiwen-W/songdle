@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { Silkscreen, IBM_Plex_Mono } from 'next/font/google';
+import { TAGLINE, TITLE } from '@/lib/copy';
 import './globals.css';
 
 /**
@@ -24,16 +25,17 @@ const plexMono = IBM_Plex_Mono({
   display: 'swap',
 });
 
-const TITLE = 'SONGDLE';
-const DESCRIPTION = 'Name the song from a tenth of a second.';
-
 export const metadata: Metadata = {
-  title: TITLE,
-  description: DESCRIPTION,
+  // The template lets each route name itself in the tab and in history; every
+  // screen used to read a bare "SONGDLE". `/stats` and `/artists` are client
+  // components and cannot export metadata themselves, so each has a thin
+  // layout that sets only its own title.
+  title: { default: TITLE, template: `%s · ${TITLE}` },
+  description: TAGLINE,
   // The game's end state is a COPY SCORE button, so shared links are a core
   // path rather than an afterthought — without these they render bare.
-  openGraph: { title: TITLE, description: DESCRIPTION, type: 'website', siteName: TITLE },
-  twitter: { card: 'summary', title: TITLE, description: DESCRIPTION },
+  openGraph: { title: TITLE, description: TAGLINE, type: 'website', siteName: TITLE },
+  twitter: { card: 'summary', title: TITLE, description: TAGLINE },
 };
 
 /**

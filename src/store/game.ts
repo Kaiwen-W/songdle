@@ -3,9 +3,11 @@
 import { create } from 'zustand';
 import { fragmentPlayer } from '@/lib/audio';
 import { recordResult } from '@/lib/stats';
+import { getDailyRecord, recordDaily } from '@/lib/daily';
+import { utcDateStamp } from '@/lib/date';
 import { trackKey } from '@/lib/types';
 import type { ClientPool, ClientRound, ApiError } from '@/lib/client-types';
-import type { GameMode } from '@/lib/types';
+import type { GameMode, GuessOutcome } from '@/lib/types';
 
 /**
  * Client game state.
@@ -37,12 +39,35 @@ interface GameState {
   /** Cumulative score for set-of-5. */
   setIndex: number;
   setScores: number[];
+  /**
+   * Per-song guess outcomes, parallel to {@link GameState.setScores}. `setScores`
+   * keeps only a slot count, which is not enough to draw a share grid.
+   */
+  setGrids: GuessOutcome[][];
   recentKeys: string[];
+  /**
+   * Track keys already guessed in the CURRENT round, so the autocomplete can
+   * stop the player spending a second slot on a song they have already tried.
+   *
+   * Client-side only. `toView` deliberately never echoes `guessedKey` back, and
+   * widening that projection is not worth it here — the cost is that a mid-round
+   * refresh starts this list empty again.
+   */
+  guessedKeys: string[];
 
   loadPool: (input: string) => Promise<void>;
   setPool: (pool: ClientPool) => void;
   /** Rebuild the pool from its persisted descriptor after a navigation. */
   rehydratePool: () => Promise<boolean>;
+  /**
+   * Clear set progress so a new "set of 5" starts at song 1.
+   *
+   * Without this, finishing a set left `setIndex` at SET_LENGTH forever —
+   * `reset()` was the only thing that cleared it, and only CHANGE PLAYLIST calls
+   * that. Starting a second set re-rendered the previous set's results screen
+   * and never left it.
+   */
+  startSet: () => void;
   startRound: (mode?: GameMode) => Promise<void>;
   /** Returns true if an in-progress round was adopted. */
   resumeRound: (expected?: { mode?: GameMode; poolId?: string }) => Promise<boolean>;
@@ -73,9 +98,13 @@ export const useGame = create<GameState>((set, get) => ({
   error: null,
   setIndex: 0,
   setScores: [],
+  setGrids: [],
   recentKeys: [],
+  guessedKeys: [],
 
   clearError: () => set({ error: null, phase: get().pool ? 'playing' : 'idle' }),
+
+  startSet: () => set({ setIndex: 0, setScores: [], setGrids: [] }),
 
   setPool: (pool) => {
     try {
@@ -117,7 +146,8 @@ export const useGame = create<GameState>((set, get) => ({
     if (!pool) return;
     const nextMode = mode ?? get().mode;
 
-    set({ phase: 'loading', error: null, round: null });
+    // guessedKeys is per-round, so it clears alongside the decoded audio.
+    set({ phase: 'loading', error: null, round: null, guessedKeys: [] });
     fragmentPlayer().reset();
 
     try {
@@ -191,8 +221,16 @@ export const useGame = create<GameState>((set, get) => ({
     }
   },
 
-  guess(key, label) {
-    return get().move('guess', { trackKey: key, label });
+  async guess(key, label) {
+    const before = get().round?.guesses.length ?? 0;
+    await get().move('guess', { trackKey: key, label });
+
+    // Only remember it once the server has actually consumed a slot. A failed
+    // request leaves the round untouched, so that guess must stay available to
+    // retry rather than being struck off the list.
+    if ((get().round?.guesses.length ?? 0) > before) {
+      set({ guessedKeys: [...get().guessedKeys, key] });
+    }
   },
 
   skip() {
@@ -202,7 +240,17 @@ export const useGame = create<GameState>((set, get) => ({
   reset() {
     fragmentPlayer().reset();
     sessionStorage.removeItem(ROUND_KEY);
-    set({ pool: null, round: null, phase: 'idle', error: null, setIndex: 0, setScores: [], recentKeys: [] });
+    set({
+      pool: null,
+      round: null,
+      phase: 'idle',
+      error: null,
+      setIndex: 0,
+      setScores: [],
+      setGrids: [],
+      recentKeys: [],
+      guessedKeys: [],
+    });
   },
 }));
 
@@ -215,9 +263,28 @@ function finishIfOver(
   if (round.status === 'in-progress') return;
 
   const won = round.status === 'won';
-  recordResult(won, round.guesses.length);
-
   const state = get();
+
+  // A daily already recorded today means this is a replay that slipped past the
+  // guard (a resumed round, say). Counting it again would inflate played, won,
+  // and the streak — the exact corruption the guard exists to prevent.
+  const replayedDaily = round.mode === 'daily' && getDailyRecord(round.poolId) !== undefined;
+  if (!replayedDaily) recordResult(won, round.guesses.length);
+
+  if (round.mode === 'daily' && !replayedDaily) {
+    recordDaily(round.poolId, {
+      stamp: utcDateStamp(),
+      poolName: state.pool?.name ?? 'this playlist',
+      won,
+      outcomes: round.guesses.map((g) => g.outcome),
+      title: round.track?.title,
+      artist: round.track?.artist,
+      art: round.track?.art,
+      source: round.track?.source,
+      trackId: round.track?.id,
+    });
+  }
+
   const patch: Partial<GameState> = {};
 
   if (round.track) {
@@ -229,6 +296,7 @@ function finishIfOver(
 
   if (state.mode === 'set') {
     patch.setScores = [...state.setScores, won ? round.guesses.length : 0];
+    patch.setGrids = [...state.setGrids, round.guesses.map((g) => g.outcome)];
     patch.setIndex = state.setIndex + 1;
   }
 

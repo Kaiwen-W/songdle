@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildShareText } from './share';
-import { MAX_GUESSES } from './config';
+import { buildSetShareText, buildShareText } from './share';
+import { MAX_GUESSES, SET_LENGTH } from './config';
 
 /** The share grid is the game's only outward-facing artefact (§7). */
 
@@ -53,5 +53,31 @@ describe('buildShareText', () => {
     expect(
       buildShareText({ poolName: 'All Out 80s', mode: 'daily', guesses: [], won: false }),
     ).toContain('"All Out 80s"');
+  });
+});
+
+describe('buildSetShareText', () => {
+  const grids: ('wrong' | 'skip' | 'correct')[][] = [
+    ['correct'],
+    ['wrong', 'wrong', 'correct'],
+    ['wrong', 'wrong', 'wrong', 'wrong', 'wrong', 'wrong'],
+    ['skip', 'correct'],
+    ['wrong', 'correct'],
+  ];
+
+  it('renders one padded row per song', () => {
+    const lines = buildSetShareText({ poolName: 'P', grids }).split('\n');
+    expect(lines).toHaveLength(SET_LENGTH + 1);
+    for (const row of lines.slice(1)) expect([...row]).toHaveLength(MAX_GUESSES);
+    expect(lines[1]).toBe('🟩⬛⬛⬛⬛⬛');
+    expect(lines[3]).toBe('🟥🟥🟥🟥🟥🟥');
+  });
+
+  it('counts solved songs, not slots used', () => {
+    expect(buildSetShareText({ poolName: 'P', grids })).toContain(`4/${SET_LENGTH}`);
+  });
+
+  it('names the pool', () => {
+    expect(buildSetShareText({ poolName: 'All Out 80s', grids })).toContain('"All Out 80s"');
   });
 });

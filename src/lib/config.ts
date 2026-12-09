@@ -14,6 +14,13 @@ export const LADDER_MS = [100, 300, 1000, 2500, 6000, 15000] as const;
 export const MAX_GUESSES = LADDER_MS.length;
 
 /**
+ * Songs in a "set of 5". Lives here rather than in the play screen because the
+ * store needs it too: set progress has to be cleared when a new set starts, and
+ * a second copy of this number is how that check silently stops matching.
+ */
+export const SET_LENGTH = 5;
+
+/**
  * Full preview length. Deezer, iTunes, and Spotify embed previews are all ~30s.
  * Single source of truth for the reveal screen's sweep and `toView`'s `fullMs`.
  */

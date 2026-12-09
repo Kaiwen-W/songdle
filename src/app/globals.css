@@ -62,6 +62,21 @@ input,
 
 /* ---------------------------------------------------------------- typography */
 
+/**
+ * Silkscreen is a bitmap face: below ~11px its stems land between pixels and
+ * the 0.12em tracking pulls the words apart faster than the glyphs resolve, so
+ * nothing here should be set below 11px. That is a call-site rule, deliberately
+ * NOT enforced from this block.
+ *
+ * A `font-size` floor was tried here and had to be reverted: everything in this
+ * file is unlayered, Tailwind's `text-*` utilities live in `@layer utilities`,
+ * and unlayered declarations beat layered ones whatever their specificity. The
+ * floor therefore overrode every size utility on a `.hud` element — and `em` in
+ * a `font-size` resolves against the *parent*, so the whole HUD scale collapsed
+ * toward one size. Moving the rule into a layer inverts the bug rather than
+ * fixing it: utilities would then always win and the floor would apply never.
+ * `globals.test.ts` keeps it from coming back.
+ */
 .hud {
   font-family: var(--font-display);
   text-transform: uppercase;

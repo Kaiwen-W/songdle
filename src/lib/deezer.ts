@@ -136,6 +136,21 @@ export function searchArtists(query: string, limit = 10) {
   );
 }
 
+export interface DeezerAlbumSummary {
+  id: number;
+  title: string;
+  cover_medium?: string;
+  nb_tracks?: number;
+  record_type?: string;
+  artist: { name: string };
+}
+
+export function searchAlbums(query: string, limit = 25) {
+  return deezerGet<{ data: DeezerAlbumSummary[] }>(
+    `/search/album?q=${encodeURIComponent(query)}&limit=${limit}`,
+  );
+}
+
 export function getArtistTop(artistId: string, limit = 50) {
   return deezerGet<{ data: DeezerTrack[] }>(`/artist/${encodeURIComponent(artistId)}/top?limit=${limit}`);
 }

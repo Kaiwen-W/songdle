@@ -27,12 +27,15 @@ export function GuessSlots({ round }: { round: ClientRound | null }) {
           <li
             key={i}
             className={[
-              'flex h-11 items-center gap-3 px-3 border',
+              // h-9 below sm: six 44px rows plus the play button, reveal bar,
+              // and guess row overflowed a 667px viewport, pushing the guess
+              // input — the primary interaction — below the fold every round.
+              'flex h-9 sm:h-11 items-center gap-3 px-3 border',
               g ? 'bg-bezel border-phosphor-ghost' : 'border-phosphor-ghost/60',
               isCurrent ? 'bg-bezel/60 border-phosphor-dim' : '',
             ].join(' ')}
           >
-            <span className="hud text-[10px] text-phosphor-dim w-4 shrink-0" aria-hidden>
+            <span className="hud text-[11px] text-phosphor-dim w-4 shrink-0" aria-hidden>
               {i + 1}
             </span>
 

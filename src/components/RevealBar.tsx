@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { LADDER_MS } from '@/lib/config';
+import { formatDuration } from '@/lib/format';
 
 /**
  * The segmented reveal bar as a phosphor burn-in meter (§9's signature element).
@@ -39,10 +40,6 @@ const SEGMENT_WIDTHS = (() => {
   const sum = floored.reduce((a, b) => a + b, 0);
   return floored.map((f) => (f / sum) * 100);
 })();
-
-function label(ms: number): string {
-  return ms < 1000 ? `${ms} MS` : `${(ms / 1000).toFixed(ms % 1000 === 0 ? 0 : 1)} SECONDS`;
-}
 
 export function RevealBar({ stage }: { stage: number }) {
   const [flaring, setFlaring] = useState<number | null>(null);
@@ -89,13 +86,14 @@ export function RevealBar({ stage }: { stage: number }) {
         })}
       </div>
 
-      <div className="mt-2 flex items-baseline justify-between">
-        <span className="hud text-phosphor text-xs sm:text-sm" aria-live="polite">
-          {label(unlockedMs)}
-        </span>
-        <span className="hud text-phosphor-dim text-[10px] sm:text-xs">
-          UNLOCKED
-        </span>
+      {/*
+        The live region spans both halves. It used to wrap the duration alone,
+        so a screen reader announced a bare "300 MS" with no indication of what
+        had changed.
+      */}
+      <div className="mt-2 flex items-baseline justify-between" aria-live="polite">
+        <span className="hud text-phosphor text-xs sm:text-sm">{formatDuration(unlockedMs)}</span>
+        <span className="hud text-phosphor-dim text-[11px] sm:text-xs">UNLOCKED</span>
       </div>
     </div>
   );

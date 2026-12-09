@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { fragmentPlayer } from '@/lib/audio';
+import { formatDurationSpoken } from '@/lib/format';
 
 /**
  * The primary action (§10.3): large, circular, centred, high contrast.
@@ -21,7 +22,15 @@ export function PlayButton({
 }) {
   const [state, setState] = useState<'idle' | 'loading' | 'playing'>('idle');
   const [progress, setProgress] = useState(0);
+  /**
+   * Press confirmation, held for a fixed minimum. `state === 'playing'` is not
+   * enough on its own: at stage 0 it lasts 100ms, so the button gave no evidence
+   * it had done anything at exactly the stage where the audio is too short to
+   * serve as its own feedback.
+   */
+  const [flash, setFlash] = useState(false);
   const raf = useRef<number | null>(null);
+  const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // NOTE: this component is mounted with key={roundId} by its parent, so a new
   // round remounts it and resets state. That is React's prescribed way to reset
@@ -29,11 +38,16 @@ export function PlayButton({
 
   useEffect(() => () => {
     if (raf.current) cancelAnimationFrame(raf.current);
+    if (flashTimer.current) clearTimeout(flashTimer.current);
   }, []);
 
   async function press() {
     if (state === 'playing') return;
     const player = fragmentPlayer();
+
+    setFlash(true);
+    if (flashTimer.current) clearTimeout(flashTimer.current);
+    flashTimer.current = setTimeout(() => setFlash(false), 320);
 
     try {
       // Always load: `load()` no-ops when this round is already decoded, and
@@ -70,13 +84,20 @@ export function PlayButton({
   return (
     <div className="flex flex-col items-center gap-3">
       <button
+        // Target for the play screen's space-to-replay shortcut.
+        id="play-fragment"
         type="button"
         onClick={press}
         disabled={state === 'loading'}
-        aria-label={`Play ${unlockedMs} milliseconds of the song`}
-        className="relative grid h-28 w-28 place-items-center rounded-full bg-bezel bevel
-                   text-phosphor transition-colors hover:bg-phosphor-ghost/20
-                   disabled:cursor-wait sm:h-32 sm:w-32"
+        aria-label={`Play ${formatDurationSpoken(unlockedMs)} of the song`}
+        className={[
+          `relative grid h-28 w-28 place-items-center rounded-full bg-bezel bevel
+           text-phosphor transition-colors hover:bg-phosphor-ghost/20
+           disabled:cursor-wait sm:h-32 sm:w-32`,
+          flash || state === 'playing'
+            ? 'ring-2 ring-phosphor ring-offset-2 ring-offset-void'
+            : '',
+        ].join(' ')}
         style={{ borderRadius: '9999px' }}
       >
         {/* Progress sweep: a conic wipe over the unlocked duration. */}

@@ -56,7 +56,10 @@ export function poolIdFor(descriptor: PoolDescriptor): string {
   return createHash('sha256').update(canonical).digest('hex').slice(0, 16);
 }
 
-/** UTC so players in different timezones agree on the day (§7). */
-export function utcDateStamp(now = new Date()): string {
-  return now.toISOString().slice(0, 10);
-}
+/**
+ * Re-exported so existing callers and `seed.test.ts` keep importing it from
+ * here. It lives in `date.ts` because this module imports `node:crypto`, which
+ * makes it unreachable from the client — and the daily already-played guard has
+ * to agree with `createRound` on which day it is.
+ */
+export { utcDateStamp } from './date';

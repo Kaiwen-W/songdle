@@ -29,11 +29,15 @@ export function EffectsToggle() {
   }, [reduced]);
 
   return (
+    // No `aria-pressed`: the label already reports the current state, and
+    // changing both meant a screen reader announced "EFFECTS ON, not pressed".
+    // The explicit label names the action the press performs.
     <button
       type="button"
       onClick={() => setReduceEffects(!reduced)}
-      aria-pressed={reduced}
-      className="hud text-[10px] text-phosphor-dim hover:text-phosphor"
+      aria-label={reduced ? 'Turn visual effects on' : 'Turn visual effects off'}
+      className="hud flex min-h-11 items-center px-2 text-[11px] text-phosphor-dim
+                 hover:text-phosphor"
     >
       {reduced ? 'EFFECTS OFF' : 'EFFECTS ON'}
     </button>

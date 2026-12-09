@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Shell, ErrorPanel } from '@/components/Shell';
 import { useGame } from '@/store/game';
@@ -40,6 +40,11 @@ export default function ArtistsPage() {
   const [depth, setDepth] = useState<ArtistDepth>('hits');
   const [progress, setProgress] = useState<{ done: number; total: number; artist: string } | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
+  /** Search has three outcomes besides results, and each needs saying. */
+  const [searchFailed, setSearchFailed] = useState(false);
+  /** The last query a search actually completed for. */
+  const [searched, setSearched] = useState('');
+  const abort = useRef<AbortController | null>(null);
 
   // Debounced artist search.
   useEffect(() => {
@@ -49,22 +54,43 @@ export default function ArtistsPage() {
       // setState synchronously.
       if (!q) {
         setResults([]);
+        setSearchFailed(false);
+        setSearched('');
         return;
       }
       try {
         const res = await fetch(`/api/artists?q=${encodeURIComponent(q)}`);
         const body = await res.json();
-        if (res.ok) setResults(body.artists ?? []);
+        // A failed search used to leave the *previous* artist's results on
+        // screen, which reads as the box being stuck rather than as an error.
+        if (!res.ok) throw new Error('search failed');
+        setResults(body.artists ?? []);
+        setSearchFailed(false);
       } catch {
-        /* transient search failure just leaves the previous results */
+        setResults([]);
+        setSearchFailed(true);
+      } finally {
+        setSearched(q);
       }
     }, 220);
+
     return () => clearTimeout(t);
   }, [query]);
+
+  // Derived, not stored: "in flight" is exactly "the box says something the
+  // last completed search didn't cover". Storing it would mean a setState in
+  // the effect body, which is the cascading-render pattern this file avoids.
+  const trimmedQuery = query.trim();
+  const searching = trimmedQuery !== '' && trimmedQuery !== searched;
 
   async function build() {
     if (!picked.length) return;
     setError(null);
+
+    // DEEP across ten artists is the slowest path in the app and had no way
+    // out once started.
+    const controller = new AbortController();
+    abort.current = controller;
 
     try {
       // One artist per request; the loop is what keeps each call short (§8).
@@ -73,6 +99,7 @@ export default function ArtistsPage() {
         const res = await fetch('/api/pool/artists', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
+          signal: controller.signal,
           body: JSON.stringify({
             artists: picked.map((a) => ({ id: a.id, name: a.name })),
             depth,
@@ -97,8 +124,10 @@ export default function ArtistsPage() {
         detail: 'The pool never completed. Try again.',
       } satisfies ApiError;
     } catch (e) {
-      setError(e as ApiError);
+      // A cancel is the player's own doing, not a failure to report.
+      if (!(e instanceof DOMException && e.name === 'AbortError')) setError(e as ApiError);
     } finally {
+      abort.current = null;
       setProgress(null);
     }
   }
@@ -106,7 +135,7 @@ export default function ArtistsPage() {
   const atCap = picked.length >= MAX_ARTISTS;
 
   return (
-    <Shell>
+    <Shell footer>
       <div className="flex flex-col gap-5">
         <div>
           <label htmlFor="artist" className="hud text-xs text-phosphor">
@@ -141,6 +170,20 @@ export default function ArtistsPage() {
               </button>
             ))}
           </div>
+        )}
+
+        {/* Searching, nothing found, and search-is-broken are three different
+            things, and the screen used to render all three as blankness. */}
+        {searching && <p className="hud text-[11px] text-phosphor-dim">SEARCHING…</p>}
+
+        {!searching && searchFailed && (
+          <p className="text-xs text-magenta">
+            Artist search is not responding. Check your connection and try again.
+          </p>
+        )}
+
+        {!searching && !searchFailed && searched && results.length === 0 && (
+          <p className="text-xs text-phosphor-dim">No artists match “{searched}”.</p>
         )}
 
         {results.length > 0 && (
@@ -212,6 +255,14 @@ export default function ArtistsPage() {
                 style={{ width: `${((progress.done + 1) / progress.total) * 100}%` }}
               />
             </div>
+            <button
+              type="button"
+              onClick={() => abort.current?.abort()}
+              className="hud mt-3 min-h-11 bg-bezel bevel px-3 py-2 text-[11px] text-phosphor-dim
+                         hover:text-magenta"
+            >
+              CANCEL
+            </button>
           </div>
         ) : (
           <button
